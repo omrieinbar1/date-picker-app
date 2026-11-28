@@ -6,6 +6,7 @@
 // Secrets: DATE_BOT_TOKEN. The webhook secret is the internal key from date_private.
 import { addDays, CORS, household, ilClock, ilToday, internalKey, json, niceDate, sb } from "../_shared/common.ts";
 import { pick, rate, suggest } from "../_shared/match.ts";
+import { addEvent, removeEvent } from "../_shared/calendar.ts";
 
 const TG = `https://api.telegram.org/bot${(Deno.env.get("DATE_BOT_TOKEN") ?? "").trim()}`;
 const BUDGET = ["", "free", "under 100 ₪", "100-250 ₪", "250-400 ₪", "400+ ₪"];
@@ -200,6 +201,13 @@ Deno.serve(async (req) => {
       const { data: st } = await sb.from("date_settings").select("tg_chat_id").eq("household_id", hid).single();
       if (!st?.tg_chat_id) return json({ error: "no group yet" }, 400);
       return json(await tg("sendMessage", { chat_id: st.tg_chat_id, text: body.text ?? "👋 Date bot is set up. Ideas come here every Sunday at 21:00. Try /date" }));
+    }
+    // Setup check: adds one test event to the shared calendar and deletes it right away.
+    if (body.action === "calendar_test") {
+      const start = new Date(Date.now() + 7 * 86400000);
+      const id = await addEvent({ summary: "Date app test (deleted right away)", start, end: new Date(start.getTime() + 3600000) });
+      await removeEvent(id);
+      return json({ ok: true, added_and_deleted: id });
     }
     if (body.action === "nudge_now") {
       const { data: st } = await sb.from("date_settings").select("tg_chat_id").eq("household_id", hid).single();

@@ -1,5 +1,6 @@
 // Picking ideas: filters (cooldown, season, weather, events) and slider matching.
 import { addDays, ilLocal, ilToday, nextTuesday, sb, weekday } from "./common.ts";
+import { addEvent, removeEvent } from "./calendar.ts";
 
 export const SLIDERS = ["place", "budget", "length", "plan_time", "physical", "travel"] as const;
 export type Sliders = Partial<Record<(typeof SLIDERS)[number], number | null>>;
@@ -164,7 +165,28 @@ export async function pick(hid: string, ideaId: number, dateOn: string, user: st
   }).select("*").single();
   if (error) throw error;
   await sb.from("date_ideas").update({ cooldown_until: cooldown }).eq("id", ideaId);
-  return { history: h, idea, on, cooldown };
+  // Events go on the shared Google Calendar, so the week shows "concert, no date to plan".
+  let calendar = false, calendarError: string | null = null;
+  if (idea.kind === "event" && idea.event_start) {
+    try {
+      const start = new Date(idea.event_start);
+      const end = idea.event_end ? new Date(idea.event_end) : new Date(start.getTime() + 150 * 60000);
+      const id = await addEvent({
+        summary: `💞 ${idea.title}`,
+        location: idea.address ?? undefined,
+        description: [idea.description, idea.link, idea.ticket_price_ils ? `Ticket about ${idea.ticket_price_ils} ILS each` : null,
+          idea.drive_min != null ? `Drive ${idea.drive_min} min` : null, idea.transit_min != null ? `Public transport ${idea.transit_min} min (${idea.transit_note ?? ""})` : null,
+          "Added by the date app"].filter(Boolean).join("\n"),
+        start, end,
+      });
+      await sb.from("date_history").update({ calendar_event_id: id }).eq("id", h.id);
+      calendar = true;
+    } catch (e) {
+      calendarError = String((e as Error).message);
+      console.error(e);
+    }
+  }
+  return { history: h, idea, on, cooldown, calendar, calendarError };
 }
 
 export async function unpick(hid: string, historyId: number) {
@@ -173,6 +195,9 @@ export async function unpick(hid: string, historyId: number) {
   if (Date.now() - Date.parse(h.picked_at) > 24 * 3600000) throw new Error("undo is only possible for 24 hours");
   await sb.from("date_ideas").update({ cooldown_until: h.prev_cooldown }).eq("id", h.idea_id);
   await sb.from("date_history").update({ undone: true }).eq("id", historyId);
+  if (h.calendar_event_id) {
+    try { await removeEvent(h.calendar_event_id); } catch (e) { console.error(e); }
+  }
   return h;
 }
 

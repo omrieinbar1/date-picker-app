@@ -104,6 +104,7 @@ async function boot() {
   if (!mem?.length) { $('#app').innerHTML = '<p style="padding:20px">This user is not linked to a household.</p>'; return; }
   S.hid = mem[0].household_id;
   S.settings = (await db.from('date_settings').select('*').eq('household_id', S.hid).single()).data;
+  await countInbox();
   render();
 }
 function loginView() {
@@ -118,10 +119,10 @@ async function login() {
 }
 
 // ---------- layout ----------
-const TABS = () => [['pick', 'Pick'], ['events', 'Events'], ['ideas', 'Ideas'], ['hist', 'History'], ['set', 'Settings']];
+const TABS = () => [['pick', 'Pick'], ['events', 'Events'], ['inbox', 'Inbox' + (S.inboxCount ? ` (${S.inboxCount})` : '')], ['ideas', 'Ideas'], ['hist', 'History'], ['set', 'Settings']];
 function render() {
   $('#app').innerHTML = `<nav>${TABS().map(([k, l]) => `<button class="${S.tab === k ? 'on' : ''}" onclick="go('${k}')">${l}</button>`).join('')}</nav><main id="v"><p class="mute">Loading…</p></main>`;
-  const views = {pick: pickView, events: eventsView, ideas: ideasView, hist: histView, set: setView, ...(window.EXTRA_VIEWS || {})};
+  const views = {pick: pickView, events: eventsView, inbox: inboxView, ideas: ideasView, hist: histView, set: setView};
   Promise.resolve(views[S.tab]()).catch(e => { $('#v').innerHTML = `<p class="bad">${esc(e.message)}</p>`; });
 }
 const go = t => { S.tab = t; render(); };
@@ -298,6 +299,43 @@ function ilToUtc(local) {
   const off = new Date(guess.toLocaleString('en-US', {timeZone: 'Asia/Jerusalem'})) - new Date(guess.toLocaleString('en-US', {timeZone: 'UTC'}));
   return new Date(guess.getTime() - off).toISOString();
 }
+
+// ---------- Inbox (new ideas from the weekly scan) ----------
+async function countInbox() {
+  const {count} = await db.from('date_ideas').select('id', {count: 'exact', head: true}).eq('household_id', S.hid).eq('status', 'inbox');
+  S.inboxCount = count || 0;
+}
+async function inboxView() {
+  const {data} = await db.from('date_ideas').select('*').eq('household_id', S.hid).eq('status', 'inbox').order('event_start', {ascending: true, nullsFirst: false});
+  S.ideas = data || [];
+  $('#v').innerHTML = `<h2>Inbox</h2><p class="mute">New ideas from the weekly web scan (Sunday 18:00). Keep the good ones, toss the rest.</p>` +
+    (S.ideas.length ? S.ideas.map(i => `<div class="card idea" id="in${i.id}"><h4>${esc(i.title)}</h4>${chips(i)}
+      ${i.description ? `<div>${esc(i.description)}</div>` : ''}<div class="mute">${i.link ? `<a href="${esc(i.link)}" target="_blank">details</a>` : ''}</div>
+      <button class="btn pri" onclick="inboxSet(${i.id}, 'active')">👍 Keep</button> <button class="btn" onclick="inboxSet(${i.id}, 'archived')">👎 Toss</button> <button class="btn sm" onclick="editIdea(${i.id})">Edit</button></div>`).join('')
+      + `<p><button class="btn" onclick="inboxAll()">Keep all</button></p>`
+    : '<p class="mute">Empty. New ideas come every Sunday.</p>');
+}
+async function inboxSet(id, status) {
+  const {error} = await db.from('date_ideas').update({status}).eq('id', id);
+  if (error) return toast(error.message);
+  document.getElementById('in' + id)?.remove(); S.inboxCount = Math.max(0, S.inboxCount - 1); S.last = null;
+  toast(status === 'active' ? 'Kept ✓' : 'Tossed');
+}
+async function inboxAll() {
+  await db.from('date_ideas').update({status: 'active'}).eq('household_id', S.hid).eq('status', 'inbox');
+  S.inboxCount = 0; S.last = null; toast('All kept ✓'); render();
+}
+async function scanNow() {
+  $('#sc_m').textContent = 'Searching the web… (about a minute)';
+  try {
+    const r = await api('scan_now');
+    $('#sc_m').textContent = `Found ${r.added.length} new: ${r.added.join(', ') || 'none'}`;
+    await countInbox();
+  } catch (e) { $('#sc_m').textContent = e.message; }
+}
+window.settingsExtra = () => `<div class="card"><b>Weekly web scan</b>
+  <p class="mute">Every Sunday 18:00, 3 to 15 new ideas and events go to the Inbox. Last scan: ${S.settings.last_scan ? nice(S.settings.last_scan) : 'never'}.</p>
+  <button class="btn" onclick="scanNow()">Scan now</button> <span id="sc_m" class="mute"></span></div>`;
 
 // ---------- History ----------
 async function histView() {

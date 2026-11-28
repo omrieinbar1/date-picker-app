@@ -1,7 +1,7 @@
 // Supabase Edge Function: date-api
 // Backend for the date picker web app. Deployed with verify_jwt = false:
 // it checks the caller itself (logged-in household member, or the internal key for cron).
-import { caller, computeTravel, CORS, json, sb } from "../_shared/common.ts";
+import { caller, computeTravel, CORS, internalKey, json, sb } from "../_shared/common.ts";
 import { pick, suggest, unpick } from "../_shared/match.ts";
 
 Deno.serve(async (req) => {
@@ -40,6 +40,16 @@ Deno.serve(async (req) => {
         const { count } = await sb.from("date_ideas").select("id", { count: "exact", head: true })
           .eq("household_id", hid).is("travel_checked_at", null).neq("status", "archived").not("address", "is", null);
         return json({ ok: true, done: out, left: count ?? 0 });
+      }
+
+      // "Scan now" button: runs the weekly web scan right away.
+      case "scan_now": {
+        const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/date-scan`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-date-key": await internalKey() },
+          body: JSON.stringify({ force: true }),
+        });
+        return json(await r.json(), r.status);
       }
 
       default:

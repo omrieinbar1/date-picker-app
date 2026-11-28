@@ -57,3 +57,37 @@ Score = average distance between each active slider and the idea's score (0 best
 **Live status**
 - Tables created and starter ideas loaded on 2026-11-29 (SQL run by Claude with Omri's approval).
 - `date-api` deployed.
+
+---
+
+## Phase 2: fills itself (2026-11-29)
+
+**What it does**
+- Weekly web scan, Sunday 18:00 Israel time: Claude (Haiku, with web search) looks for 3 to 15 new
+  ideas, about two thirds dated events. New ideas land in the **Inbox** tab: Keep, Toss or Edit.
+  If the first search finds fewer than 3, it searches once more, wider.
+- Event rules: Monday, Tuesday or Wednesday evening only. Shown up to 3 weeks ahead, or up to
+  2 months ahead when the ticket is over 150 ILS per person. Mon/Wed events say "move date to Mon/Wed".
+  Past events are archived by the scan.
+- Scan skips anything we already have (same title or same link). Hebrew names stay as written.
+- New ideas get travel times right away.
+- Google Calendar: picking an event adds it to our shared calendar (with reminders a day and 2 hours
+  before). Undo removes it. The Pick screen then says "This week: X on Wed. No date to plan".
+- Settings: "Scan now" button and the last scan date.
+
+**Files**
+- `supabase/migrations/002_date_scan.sql`: `date_sources` (sites to look at first), scan columns on
+  `date_settings` (`last_scan`, `scan_min` 3, `scan_max` 15), `calendar_event_id` on `date_history`,
+  cron job `date-scan` (`0 15,16 * * 0` UTC; the function only runs at 18:00 Israel time, once a day).
+- `supabase/functions/date-scan/index.ts`: the scan (prompt, web search with `pause_turn` handling,
+  JSON parse, rule checks, dedupe, insert to inbox, travel, archive old events).
+- `supabase/functions/_shared/calendar.ts`: Google service account sign-in (RS256 JWT) and
+  add / remove event.
+- `date-api`: new action `scan_now`. `pick` / `unpick` now add / remove the calendar event.
+- `site/index.html`: Inbox tab, Scan now.
+
+**Cost**
+About 8 web searches a week ($10 per 1,000) plus Haiku tokens: roughly 1 to 3 ILS a month.
+
+**Live status**
+- `date_sources` and the `date-scan` cron job created on 2026-11-29.

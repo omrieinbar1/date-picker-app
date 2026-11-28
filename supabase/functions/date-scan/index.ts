@@ -69,7 +69,8 @@ async function ask(text: string): Promise<{ text: string; searches: number }> {
         max_tokens: 16000,
         tools: [{
           type: toolType, name: "web_search", max_uses: 8,
-          user_location: { type: "approximate", city: "Tel Aviv", country: "IL", timezone: "Asia/Jerusalem" },
+          // Country "IL" is not supported by web search, so only the time zone is given.
+          user_location: { type: "approximate", timezone: "Asia/Jerusalem" },
         } as any],
         messages,
       });

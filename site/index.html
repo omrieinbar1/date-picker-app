@@ -104,6 +104,7 @@ async function boot() {
   if (!mem?.length) { $('#app').innerHTML = '<p style="padding:20px">This user is not linked to a household.</p>'; return; }
   S.hid = mem[0].household_id;
   S.settings = (await db.from('date_settings').select('*').eq('household_id', S.hid).single()).data;
+  if (!store.get('sliders') && S.settings.last_sliders) S.sliders = S.settings.last_sliders;
   await countInbox();
   render();
 }
@@ -221,7 +222,7 @@ async function pickIdea(id, date) {
     <button class="btn pri" id="pk_go">Yes, we pick this</button> <button class="btn" onclick="this.closest('.ov').remove()">Cancel</button>`);
   o.querySelector('#pk_go').onclick = async () => {
     const d = isEvent ? date : o.querySelector('#pk_d').value;
-    try { const r = await api('pick', {idea_id: id, date: d}); o.remove(); toast('Picked ✓' + (r.calendar ? ' Added to calendar.' : '')); render(); }
+    try { const r = await api('pick', {idea_id: id, date: d, sliders: S.sliders}); o.remove(); toast('Picked ✓' + (r.calendar ? ' Added to the calendar.' : r.calendarError ? ' (calendar: ' + r.calendarError + ')' : '')); render(); }
     catch (e) { toast(e.message); }
   };
 }
@@ -345,7 +346,18 @@ async function histView() {
     ${histExtra(h)}
     ${Date.now() - Date.parse(h.picked_at) < 864e5 ? `<button class="btn sm" onclick="undoPick(${h.id})">Undo</button>` : ''}</div>`).join('') || '<p class="mute">No dates yet.</p>');
 }
-window.histExtra = window.histExtra || (() => '');
+// After the date: thumbs up / down and a note (the bot also asks on Wednesday morning).
+function histExtra(h) {
+  if (h.date_on > today()) return '<div class="mute">Coming up</div>';
+  return `<div class="row" style="margin-top:6px">
+    <button class="btn sm ${h.thumbs === 1 ? 'pri' : ''}" onclick="rateDate(${h.id}, ${h.thumbs === 1 ? 0 : 1})">👍</button>
+    <button class="btn sm ${h.thumbs === -1 ? 'pri' : ''}" onclick="rateDate(${h.id}, ${h.thumbs === -1 ? 0 : -1})">👎</button>
+    <input style="flex:1;margin:4px 0 0" placeholder="A note about the date" value="${esc(h.note)}" onchange="rateDate(${h.id}, ${h.thumbs ?? 0}, this.value)"></div>`;
+}
+async function rateDate(id, thumbs, note) {
+  try { await api('rate', {history_id: id, thumbs: thumbs || null, ...(note !== undefined ? {note} : {})}); toast('Saved ✓'); if (note === undefined) histView(); }
+  catch (e) { toast(e.message); }
+}
 
 // ---------- Settings ----------
 async function setView() {

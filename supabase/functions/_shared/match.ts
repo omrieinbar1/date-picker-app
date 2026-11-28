@@ -1,6 +1,7 @@
 // Picking ideas: filters (cooldown, season, weather, events) and slider matching.
 import { addDays, ilLocal, ilToday, nextTuesday, sb, weekday } from "./common.ts";
 import { addEvent, removeEvent } from "./calendar.ts";
+import { holidayOn } from "./holiday.ts";
 
 export const SLIDERS = ["place", "budget", "length", "plan_time", "physical", "travel"] as const;
 export type Sliders = Partial<Record<(typeof SLIDERS)[number], number | null>>;
@@ -81,6 +82,7 @@ function eventDay(idea: any): string | null {
 export type Suggest = {
   date: string;
   weather: Weather;
+  holiday: string | null;  // the date is a holiday or its eve
   thisWeek: any | null;    // a date already picked for this week (Sun-Sat around the Tuesday)
   top: any[];              // best 3 for the Tuesday (or Mon/Wed events of that week)
   more: any[];             // next 7 in order
@@ -97,10 +99,11 @@ export async function suggest(hid: string, sliders: Sliders, opts: { date?: stri
   const month = Number(date.slice(5, 7));
   const today = ilToday();
 
-  const [ideasR, histR, w] = await Promise.all([
+  const [ideasR, histR, w, holiday] = await Promise.all([
     sb.from("date_ideas").select("*").eq("household_id", hid).eq("status", "active"),
     sb.from("date_history").select("*,date_ideas(title,type_tag,kind,event_start,address,link)").eq("household_id", hid).eq("undone", false).order("date_on", { ascending: false }).limit(10),
     weatherFor(date, st.home_lat, st.home_lon, st.date_start.slice(0, 5)),
+    holidayOn(date),
   ]);
   const ideas = ideasR.data ?? [];
   const hist = histR.data ?? [];
@@ -148,7 +151,7 @@ export async function suggest(hid: string, sliders: Sliders, opts: { date?: stri
   }
   candidates.sort((a, b) => a.score - b.score);
   events.sort((a, b) => (a.event_start < b.event_start ? -1 : 1));
-  return { date, weather: w, thisWeek, top: candidates.slice(0, 3), more: candidates.slice(3, 10), events, hidden, lastType };
+  return { date, weather: w, holiday, thisWeek, top: candidates.slice(0, 3), more: candidates.slice(3, 10), events, hidden, lastType };
 }
 
 // ---------- pick / unpick ----------
@@ -202,3 +205,19 @@ export async function unpick(hid: string, historyId: number) {
 }
 
 export { ilLocal };
+
+// ---------- rating after the date ----------
+
+export async function rate(hid: string, historyId: number, thumbs: 1 | -1 | null, note?: string) {
+  const { data: h } = await sb.from("date_history").select("*").eq("id", historyId).eq("household_id", hid).single();
+  if (!h) throw new Error("not found");
+  const { data: idea } = await sb.from("date_ideas").select("rating_up,rating_down").eq("id", h.idea_id).single();
+  let up = idea?.rating_up ?? 0, down = idea?.rating_down ?? 0;
+  if (h.thumbs === 1) up--; else if (h.thumbs === -1) down--;
+  if (thumbs === 1) up++; else if (thumbs === -1) down++;
+  await sb.from("date_ideas").update({ rating_up: Math.max(0, up), rating_down: Math.max(0, down) }).eq("id", h.idea_id);
+  const upd: Record<string, unknown> = { thumbs };
+  if (note !== undefined) upd.note = note;
+  await sb.from("date_history").update(upd).eq("id", historyId);
+  return { ...h, thumbs };
+}

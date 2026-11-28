@@ -2,7 +2,7 @@
 // Backend for the date picker web app. Deployed with verify_jwt = false:
 // it checks the caller itself (logged-in household member, or the internal key for cron).
 import { caller, computeTravel, CORS, internalKey, json, sb } from "../_shared/common.ts";
-import { pick, suggest, unpick } from "../_shared/match.ts";
+import { pick, rate, suggest, unpick } from "../_shared/match.ts";
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
@@ -17,6 +17,7 @@ Deno.serve(async (req) => {
         return json(await suggest(hid, body.sliders ?? {}, { date: body.date, sameTypeOk: !!body.sameTypeOk }));
 
       case "pick": {
+        if (body.sliders) await sb.from("date_settings").update({ last_sliders: body.sliders }).eq("household_id", hid);
         const r = await pick(hid, Number(body.idea_id), String(body.date), user);
         return json({ ok: true, ...r });
       }
@@ -24,6 +25,11 @@ Deno.serve(async (req) => {
       case "unpick": {
         const h = await unpick(hid, Number(body.history_id));
         return json({ ok: true, history: h });
+      }
+
+      case "rate": {
+        const t = body.thumbs === 1 ? 1 : body.thumbs === -1 ? -1 : null;
+        return json({ ok: true, history: await rate(hid, Number(body.history_id), t, body.note) });
       }
 
       // Travel times for one idea, or for up to 15 ideas that have none yet.

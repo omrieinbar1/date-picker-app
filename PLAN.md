@@ -91,3 +91,31 @@ About 8 web searches a week ($10 per 1,000) plus Haiku tokens: roughly 1 to 3 IL
 
 **Live status**
 - `date_sources` and the `date-scan` cron job created on 2026-11-29.
+
+---
+
+## Phase 3: nice extras (2026-11-29)
+
+**What it does**
+- Separate Telegram date bot (not the budget bot), talking only in our "Dates" group.
+  - Sunday 21:00: "Date night: Tue …" with the weather, holiday warning, 3 ideas (budget, length,
+    drive and bus time, link) and Pick 1/2/3 buttons. If a date is already picked for the week, it says
+    "This week: X. No date to plan". Also lists coming events and the inbox count.
+  - Wednesday 09:00: "How was X?" with 👍 / 👎 buttons for the date of the last two days.
+  - Commands: /date (ideas now), /events, /help. Command menu is set on setup.
+  - The bot uses the sliders of our last pick in the app.
+- Ratings: 👍 / 👎 and a note on each past date in the History tab. Liked ideas rank higher.
+- Holidays: Hebcal check of the date. A holiday or its eve shows a warning in the app and the bot.
+
+**Files**
+- `supabase/migrations/003_date_bot.sql`: `tg_chat_id`, `last_nudge`, `last_feedback`, `last_sliders`,
+  `site_url` on `date_settings`; cron job `date-bot-tick` (`0 * * * 0,3` UTC; the function acts only
+  at 21:00 Sunday / 09:00 Wednesday Israel time, once each).
+- `supabase/functions/date-bot/index.ts`: webhook (secret token = internal key), tick, `setup`
+  (finds the group from pending updates, sets the webhook and commands), `test`, `nudge_now`.
+- `supabase/functions/_shared/holiday.ts`: Hebcal lookup.
+- `_shared/match.ts`: `holiday` in suggest, `rate()`. `date-api`: action `rate`; `pick` saves sliders.
+- `site/index.html`: thumbs and notes in History, holiday banner.
+
+**Live status**
+- Phase 3 columns and the `date-bot-tick` cron job created on 2026-11-29.

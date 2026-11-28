@@ -119,3 +119,13 @@ About 8 web searches a week ($10 per 1,000) plus Haiku tokens: roughly 1 to 3 IL
 
 **Live status**
 - Phase 3 columns and the `date-bot-tick` cron job created on 2026-11-29.
+
+## Go-live (2026-11-29, night)
+- Site: https://date-picker-app.oomri-ein-bar.workers.dev (Cloudflare builds from `main`). Saved as `date_settings.site_url` for the bot's "Open the app" button.
+- Functions deployed: `date-api`, `date-scan`, `date-bot` (all verify_jwt off, they check the caller).
+- Calendar check: `date-bot` action `calendar_test` added and deleted one test event. Works.
+- Travel times: filled for the starter ideas with an address (date-api `travel`, 15 per call).
+- First web scan: 10 new ideas in the inbox (6 searches, 1 try).
+- Web search: country "IL" is not supported in the search location, so only the time zone is sent.
+- Bot group: webhook is set. The group is saved the first time someone writes `/start` in the Dates group.
+- The temporary `date-envcheck` function can be deleted.

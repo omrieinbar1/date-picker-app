@@ -1,0 +1,179 @@
+// Picking ideas: filters (cooldown, season, weather, events) and slider matching.
+import { addDays, ilLocal, ilToday, nextTuesday, sb, weekday } from "./common.ts";
+
+export const SLIDERS = ["place", "budget", "length", "plan_time", "physical", "travel"] as const;
+export type Sliders = Partial<Record<(typeof SLIDERS)[number], number | null>>;
+
+// ---------- weather (Open-Meteo, free, no key) ----------
+
+export type Weather = {
+  date: string;
+  ready: boolean;          // false when the date is more than 7 days away
+  rainPct: number | null;  // max rain chance 18:00-23:00
+  tempEve: number | null;  // temperature around the start time
+  tempMax: number | null;  // day max
+  gustMax: number | null;  // km/h
+  sunset: string | null;   // HH:MM
+  text: string;
+};
+
+export async function weatherFor(date: string, lat: number, lon: number, startHm = "18:30"): Promise<Weather> {
+  const days = Math.round((Date.parse(date) - Date.parse(ilToday())) / 86400000);
+  const empty: Weather = { date, ready: false, rainPct: null, tempEve: null, tempMax: null, gustMax: null, sunset: null, text: "forecast not ready yet" };
+  if (days > 15 || days < 0) return empty;
+  try {
+    const u = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
+      `&hourly=temperature_2m,precipitation_probability,wind_gusts_10m&daily=sunset,temperature_2m_max` +
+      `&timezone=Asia%2FJerusalem&start_date=${date}&end_date=${date}`;
+    const j = await (await fetch(u)).json();
+    const h = j.hourly ?? {};
+    const startH = Number(startHm.slice(0, 2));
+    let rain = 0, gust = 0, tEve: number | null = null;
+    (h.time ?? []).forEach((t: string, i: number) => {
+      const hr = Number(t.slice(11, 13));
+      if (hr >= startH - 1 && hr <= 23) {
+        rain = Math.max(rain, h.precipitation_probability?.[i] ?? 0);
+        gust = Math.max(gust, h.wind_gusts_10m?.[i] ?? 0);
+      }
+      if (hr === startH) tEve = h.temperature_2m?.[i] ?? null;
+    });
+    const tMax = j.daily?.temperature_2m_max?.[0] ?? null;
+    const sunset = (j.daily?.sunset?.[0] ?? "").slice(11, 16) || null;
+    const ready = days <= 7;
+    const bits = [
+      tEve != null ? `${Math.round(tEve)}°C at ${startHm}` : null,
+      `rain ${rain}%`,
+      gust >= 40 ? `gusts ${Math.round(gust)} km/h` : null,
+      sunset ? `sunset ${sunset}` : null,
+    ].filter(Boolean);
+    return { date, ready, rainPct: rain, tempEve: tEve, tempMax: tMax, gustMax: gust, sunset, text: (ready ? "" : "early forecast: ") + bits.join(", ") };
+  } catch {
+    return empty;
+  }
+}
+
+// Why an idea does not fit the weather (null = fits).
+export function weatherBlock(idea: any, w: Weather): string | null {
+  if (!w.ready) return null;
+  const outdoor = idea.place >= 4;
+  if (!outdoor) return null;
+  if ((w.rainPct ?? 0) > 50 && idea.weather !== "rain_ok") return "rain";
+  if ((w.gustMax ?? 0) >= 55) return "strong wind";
+  if (idea.weather === "dry_mild" && (w.tempMax ?? 0) >= 32 && idea.physical >= 4) return "too hot";
+  if ((w.tempEve ?? 20) <= 9 && idea.place === 5) return "cold";
+  return null;
+}
+
+// ---------- events ----------
+
+// How far ahead an event may show: 3 weeks, or 2 months when the ticket is over 150 ILS.
+export function eventWindowDays(idea: any): number {
+  return (idea.ticket_price_ils ?? 0) > 150 ? 61 : 21;
+}
+
+function eventDay(idea: any): string | null {
+  return idea.event_start ? ilToday(new Date(idea.event_start)) : null;
+}
+
+// ---------- the main suggest ----------
+
+export type Suggest = {
+  date: string;
+  weather: Weather;
+  thisWeek: any | null;    // a date already picked for this week (Sun-Sat around the Tuesday)
+  top: any[];              // best 3 for the Tuesday (or Mon/Wed events of that week)
+  more: any[];             // next 7 in order
+  events: any[];           // all upcoming events in their window, by date
+  hidden: { title: string; why: string }[];
+  lastType: string | null;
+};
+
+export async function suggest(hid: string, sliders: Sliders, opts: { date?: string; sameTypeOk?: boolean } = {}): Promise<Suggest> {
+  const { data: st } = await sb.from("date_settings").select("*").eq("household_id", hid).single();
+  const date = opts.date ?? nextTuesday();
+  const weekStart = addDays(date, -weekday(date));      // Sunday
+  const weekEnd = addDays(weekStart, 6);
+  const month = Number(date.slice(5, 7));
+  const today = ilToday();
+
+  const [ideasR, histR, w] = await Promise.all([
+    sb.from("date_ideas").select("*").eq("household_id", hid).eq("status", "active"),
+    sb.from("date_history").select("*,date_ideas(title,type_tag,kind,event_start,address,link)").eq("household_id", hid).eq("undone", false).order("date_on", { ascending: false }).limit(10),
+    weatherFor(date, st.home_lat, st.home_lon, st.date_start.slice(0, 5)),
+  ]);
+  const ideas = ideasR.data ?? [];
+  const hist = histR.data ?? [];
+  const thisWeek = hist.find((h: any) => h.date_on >= weekStart && h.date_on <= weekEnd) ?? null;
+  const lastType = hist.find((h: any) => h.date_on < weekStart)?.date_ideas?.type_tag ?? null;
+
+  const hidden: { title: string; why: string }[] = [];
+  const candidates: any[] = [];
+  const events: any[] = [];
+
+  for (const i of ideas) {
+    if (i.cooldown_until && i.cooldown_until > date) { continue; }
+    if (i.kind === "event") {
+      const d = eventDay(i);
+      if (!d || d < today) continue;
+      const ahead = (Date.parse(d) - Date.parse(today)) / 86400000;
+      if (ahead > eventWindowDays(i)) continue;
+      const wd = weekday(d);
+      if (wd < 1 || wd > 3) continue;                     // Mon, Tue, Wed only
+      i.event_day = d;
+      i.move_note = wd === 2 ? null : `move date to ${wd === 1 ? "Mon" : "Wed"}`;
+      events.push(i);
+      if (d < weekStart || d > weekEnd) continue;           // other weeks: list only
+    } else if (Array.isArray(i.months) && i.months.length && !i.months.includes(month)) {
+      continue;                                             // out of season
+    }
+    const wb = weatherBlock(i, w);
+    if (wb) { hidden.push({ title: i.title, why: wb }); continue; }
+    candidates.push(i);
+  }
+
+  // Score: distance from the sliders (lower is better), small bonus for liked ideas.
+  for (const i of candidates) {
+    let d = 0, n = 0;
+    for (const k of SLIDERS) {
+      const v = sliders[k];
+      if (v == null || i[k] == null) continue;
+      d += Math.abs(v - i[k]); n++;
+    }
+    let s = n ? d / n : 2;
+    s -= Math.min(1, ((i.rating_up ?? 0) - (i.rating_down ?? 0)) * 0.25);
+    if (!opts.sameTypeOk && lastType && i.type_tag === lastType) s += 1;   // not the same kind two weeks in a row
+    if (i.kind === "event") s -= 0.3;                                       // events are rare, lift them a bit
+    i.score = Math.round(s * 100) / 100;
+  }
+  candidates.sort((a, b) => a.score - b.score);
+  events.sort((a, b) => (a.event_start < b.event_start ? -1 : 1));
+  return { date, weather: w, thisWeek, top: candidates.slice(0, 3), more: candidates.slice(3, 10), events, hidden, lastType };
+}
+
+// ---------- pick / unpick ----------
+
+export async function pick(hid: string, ideaId: number, dateOn: string, user: string | null) {
+  const { data: st } = await sb.from("date_settings").select("*").eq("household_id", hid).single();
+  const { data: idea } = await sb.from("date_ideas").select("*").eq("id", ideaId).eq("household_id", hid).single();
+  if (!idea) throw new Error("idea not found");
+  const on = idea.kind === "event" && idea.event_start ? ilToday(new Date(idea.event_start)) : dateOn;
+  const cooldown = addDays(on, st.cooldown_days);
+  const { data: h, error } = await sb.from("date_history").insert({
+    household_id: hid, idea_id: ideaId, date_on: on, moved_from_tuesday: weekday(on) !== 2,
+    prev_cooldown: idea.cooldown_until, picked_by: user,
+  }).select("*").single();
+  if (error) throw error;
+  await sb.from("date_ideas").update({ cooldown_until: cooldown }).eq("id", ideaId);
+  return { history: h, idea, on, cooldown };
+}
+
+export async function unpick(hid: string, historyId: number) {
+  const { data: h } = await sb.from("date_history").select("*").eq("id", historyId).eq("household_id", hid).single();
+  if (!h) throw new Error("not found");
+  if (Date.now() - Date.parse(h.picked_at) > 24 * 3600000) throw new Error("undo is only possible for 24 hours");
+  await sb.from("date_ideas").update({ cooldown_until: h.prev_cooldown }).eq("id", h.idea_id);
+  await sb.from("date_history").update({ undone: true }).eq("id", historyId);
+  return h;
+}
+
+export { ilLocal };

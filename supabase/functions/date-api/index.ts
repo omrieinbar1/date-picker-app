@@ -1,0 +1,52 @@
+// Supabase Edge Function: date-api
+// Backend for the date picker web app. Deployed with verify_jwt = false:
+// it checks the caller itself (logged-in household member, or the internal key for cron).
+import { caller, computeTravel, CORS, json, sb } from "../_shared/common.ts";
+import { pick, suggest, unpick } from "../_shared/match.ts";
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  const who = await caller(req);
+  if (!who) return json({ error: "not allowed" }, 401);
+  let body: any = {};
+  try { body = await req.json(); } catch { /* empty body */ }
+  const { hid, user } = who;
+  try {
+    switch (body.action) {
+      case "suggest":
+        return json(await suggest(hid, body.sliders ?? {}, { date: body.date, sameTypeOk: !!body.sameTypeOk }));
+
+      case "pick": {
+        const r = await pick(hid, Number(body.idea_id), String(body.date), user);
+        return json({ ok: true, ...r });
+      }
+
+      case "unpick": {
+        const h = await unpick(hid, Number(body.history_id));
+        return json({ ok: true, history: h });
+      }
+
+      // Travel times for one idea, or for up to 15 ideas that have none yet.
+      case "travel": {
+        const { data: st } = await sb.from("date_settings").select("*").eq("household_id", hid).single();
+        let q = sb.from("date_ideas").select("id,address,event_start").eq("household_id", hid).not("address", "is", null);
+        q = body.idea_id ? q.eq("id", Number(body.idea_id)) : q.is("travel_checked_at", null).neq("status", "archived").limit(15);
+        const { data: list } = await q;
+        const out: any[] = [];
+        for (const i of list ?? []) {
+          try { out.push({ id: i.id, ...(await computeTravel(i, st.home_address, st.date_start.slice(0, 5))) }); }
+          catch (e) { out.push({ id: i.id, error: String((e as Error).message) }); }
+        }
+        const { count } = await sb.from("date_ideas").select("id", { count: "exact", head: true })
+          .eq("household_id", hid).is("travel_checked_at", null).neq("status", "archived").not("address", "is", null);
+        return json({ ok: true, done: out, left: count ?? 0 });
+      }
+
+      default:
+        return json({ error: "unknown action" }, 400);
+    }
+  } catch (e) {
+    console.error(e);
+    return json({ error: String((e as Error).message ?? e) }, 500);
+  }
+});

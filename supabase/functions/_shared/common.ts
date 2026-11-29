@@ -213,3 +213,17 @@ export async function computeTravel(idea: { id: number; address: string | null; 
   await sb.from("date_ideas").update(upd).eq("id", idea.id);
   return upd;
 }
+
+// Coordinates of an address (for the weather), from the start point of a short drive route.
+export async function locate(address: string): Promise<{ lat: number; lon: number } | null> {
+  const key = (Deno.env.get("GOOGLE_MAPS_SECRET") ?? Deno.env.get("GOOGLE_MAPS_KEY") ?? "").trim();
+  if (!key) throw new Error("GOOGLE_MAPS_SECRET missing");
+  const r = await fetch("https://routes.googleapis.com/directions/v2:computeRoutes", {
+    method: "POST",
+    headers: { "content-type": "application/json", "X-Goog-Api-Key": key, "X-Goog-FieldMask": "routes.legs.startLocation" },
+    body: JSON.stringify({ origin: { address }, destination: { address: "Dizengoff Center, Tel Aviv" }, travelMode: "DRIVE", regionCode: "IL" }),
+  });
+  if (!r.ok) throw new Error(`Routes ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  const ll = (await r.json()).routes?.[0]?.legs?.[0]?.startLocation?.latLng;
+  return ll ? { lat: ll.latitude, lon: ll.longitude } : null;
+}

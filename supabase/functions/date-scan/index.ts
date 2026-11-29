@@ -18,7 +18,7 @@ function prompt(st: any, sources: any[], known: string[], want: number, extra: s
   const today = ilToday();
   const month = Number(today.slice(5, 7));
   const end21 = addDays(today, 21), end61 = addDays(today, 61);
-  return `You find date ideas for a couple who live at ${st.home_address} (Ramat Gan, Israel).
+  return `You find date ideas for a couple who live at ${st.home_address} (Israel).
 They go on a date every week on a weekday evening, usually Tuesday from ${String(st.date_start).slice(0, 5)}.
 They will travel up to about 1 hour by car. Today is ${today} (${MONTHS[month - 1]}).
 

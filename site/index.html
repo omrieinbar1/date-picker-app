@@ -409,7 +409,7 @@ async function setView() {
   $('#v').innerHTML = `<h2>Settings</h2><div class="card">
     <label>Cooldown after a date (days)<input id="s_cd" type="number" min="7" max="180" value="${st.cooldown_days}"></label>
     <label>Usual start time<input id="s_start" type="time" value="${st.date_start.slice(0, 5)}"></label>
-    <label>Home address (travel is worked out from here)<input id="s_home" value="${esc(st.home_address)}"></label>
+    <label>Home address (travel and weather are worked out from here; change it when you move)<input id="s_home" value="${esc(st.home_address)}"></label>
     <button class="btn pri" onclick="saveSettings()">Save</button></div>
     <div class="card"><b>Travel times</b><p class="mute">${count || 0} ideas still need travel times.</p>
     <button class="btn" onclick="runTravel()">Work them out now</button> <span id="tr_m" class="mute"></span></div>
@@ -419,12 +419,20 @@ async function setView() {
 async function saveSettings() {
   const cd = +$('#s_cd').value;
   if (!(cd >= 7 && cd <= 180)) return toast('Cooldown: 7 to 180 days');
-  const row = {cooldown_days: cd, date_start: $('#s_start').value, home_address: $('#s_home').value.trim()};
-  const homeChanged = row.home_address !== S.settings.home_address;
+  const home = $('#s_home').value.trim();
+  const homeChanged = home !== S.settings.home_address;
+  if (homeChanged && !confirm(`New home: ${home}\nAll travel times will be worked out again from here. OK?`)) return;
+  const row = {cooldown_days: cd, date_start: $('#s_start').value};
   const {error} = await db.from('date_settings').update(row).eq('household_id', S.hid);
   if (error) return toast(error.message);
-  if (homeChanged) await db.from('date_ideas').update({travel_checked_at: null}).eq('household_id', S.hid).not('address', 'is', null);
-  Object.assign(S.settings, row); toast('Saved ✓'); S.last = null; setView();
+  Object.assign(S.settings, row);
+  // A move: the server finds the new home on the map (weather) and resets all travel times.
+  if (homeChanged) {
+    try { const r = await api('set_home', {address: home}); Object.assign(S.settings, {home_address: home, home_lat: r.lat, home_lon: r.lon}); }
+    catch (e) { return toast('Address: ' + e.message); }
+  }
+  toast('Saved ✓'); S.last = null; await setView();
+  if (homeChanged) runTravel();
 }
 async function runTravel() {
   $('#tr_m').textContent = 'Working…';

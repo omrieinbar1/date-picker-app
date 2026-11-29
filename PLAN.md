@@ -146,3 +146,7 @@ About 8 web searches a week ($10 per 1,000) plus Haiku tokens: roughly 1 to 3 IL
   - The app then runs the travel times right away (15 ideas per call, about 4 Google calls per idea; well inside the free tier).
 - Weekly scan prompt no longer says "Ramat Gan" by hand; it uses the saved home address.
 - No database change.
+
+## Feature: /help in the bot links to the website (2026-11-29)
+**Why:** Omri asked that the bot's help command gives the website link.
+**What:** `/help` (and `/start`) now end with the site link (`date_settings.site_url`) and an "Open the app" button. New `helpMessage()` in `date-bot/index.ts`. No database change.

@@ -1,9 +1,12 @@
 // Place finder: web search turns a vague idea into real places with prices and Google Maps searches.
 // Fills date_ideas.plan, .places, fixes .budget, and points .address at the first place.
 import { sb } from "./common.ts";
-import { askWeb, cleanPlaces, parseTagged } from "./claude.ts";
+import { askWeb, cleanPlaces, MODEL_RESEARCH, parseTagged } from "./claude.ts";
 
-const BATCH = 4;
+// One idea per call: careful research with Sonnet takes about a minute per idea,
+// and Edge Functions stop after 150 s.
+const BATCH = 1;
+const SEARCHES = 5;
 
 // Budget slider from the total price for both of us (ILS).
 export function budgetScore(total: number): number {
@@ -19,7 +22,7 @@ function prompt(home: string, ideas: any[]) {
     id: i.id, title: i.title, description: i.description, address: i.address ?? "at home", type: i.type_tag,
   })).join("\n");
   return `A couple who live at ${home} (Israel) go on a weekday evening date (from about 18:30).
-For each date idea below, use the web_search tool (at least one search per idea, Hebrew or English) and make it
+For each date idea below, use the web_search tool (you have about ${SEARCHES} searches per idea; search in Hebrew and English, for example "best desserts Tel Aviv" or "קינוחים מומלצים תל אביב") and make it
 concrete with REAL places that are open on weekday evenings. Do not answer from memory.
 
 Ideas:
@@ -37,6 +40,7 @@ For each idea give:
 - note: anything to check, like "book ahead" or "closed on Mondays" (short, or null).
 
 Use current prices from menus or reviews where you can. Do not invent places; if unsure, use fewer places.
+Do not put citations or line breaks inside the JSON.
 When done, answer with ONLY this, no other text:
 <details>[{"id":0,"plan":"","places":[{"name":"","area":"","what":"","price_ils":0,"maps_query":"","link":null}],"total_ils":0,"note":null}]</details>`;
 }
@@ -44,7 +48,7 @@ When done, answer with ONLY this, no other text:
 // Finds places for the given ideas and saves them. Returns ids done.
 export async function findPlaces(hid: string, ideas: any[]) {
   const { data: st } = await sb.from("date_settings").select("home_address").eq("household_id", hid).single();
-  const r = await askWeb(prompt(st?.home_address ?? "Ramat Gan", ideas), 4 * ideas.length);
+  const r = await askWeb(prompt(st?.home_address ?? "Ramat Gan", ideas), SEARCHES * ideas.length, MODEL_RESEARCH, { basic: true, budgetMs: 115_000, maxTokens: 4000 });
   // No search, no trust: do not save guessed places.
   if (!r.searches) throw new Error(`web search did not run${r.errors.length ? ` (${[...new Set(r.errors)].join(", ")})` : ""}`);
   const out = parseTagged(r.text, "details");
@@ -54,8 +58,8 @@ export async function findPlaces(hid: string, ideas: any[]) {
     if (!idea) continue;
     const places = cleanPlaces(x.places);
     const total = x.total_ils != null && !isNaN(Number(x.total_ils)) ? Math.round(Number(x.total_ils)) : null;
-    const note = x.note ? String(x.note).trim().slice(0, 200) : null;
-    const plan = [x.plan ? String(x.plan).trim().slice(0, 400) : null, note ? `Note: ${note}` : null, total != null ? `About ${total} ₪ for both.` : null]
+    const note = x.note ? String(x.note).trim().slice(0, 300) : null;
+    const plan = [x.plan ? String(x.plan).trim().slice(0, 600) : null, note ? `Note: ${note}` : null, total != null ? `About ${total} ₪ for both.` : null]
       .filter(Boolean).join(" ") || null;
     const upd: Record<string, unknown> = { plan, places, details_checked_at: new Date().toISOString() };
     if (total != null) upd.budget = budgetScore(total);
@@ -70,12 +74,13 @@ export async function findPlaces(hid: string, ideas: any[]) {
   // Ideas the answer skipped are marked too, so a batch run does not loop on them.
   const missed = ideas.filter((i) => !done.some((d) => d.id === i.id)).map((i) => i.id);
   if (missed.length) await sb.from("date_ideas").update({ details_checked_at: new Date().toISOString() }).in("id", missed);
-  return { done, missed, searches: r.searches };
+  return { done, missed, searches: r.searches, tokens: [r.tokensIn, r.tokensOut], ...(out.length ? {} : { raw: r.text.slice(0, 800) }) };
 }
 
 // One idea, or the next batch of dateless ideas that have no places yet.
 export async function findPlacesNext(hid: string, ideaId?: number) {
   let q = sb.from("date_ideas").select("id,title,description,address,type_tag").eq("household_id", hid);
+  // ideaId: one idea (the "Find places" button); otherwise the next one in line.
   q = ideaId ? q.eq("id", ideaId) : q.is("details_checked_at", null).eq("kind", "evergreen").neq("status", "archived").order("id").limit(BATCH);
   const { data: ideas } = await q;
   if (!ideas?.length) return { done: [], missed: [], searches: 0, left: 0 };

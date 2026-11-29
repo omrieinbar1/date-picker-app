@@ -221,3 +221,57 @@ export async function rate(hid: string, historyId: number, thumbs: 1 | -1 | null
   await sb.from("date_history").update(upd).eq("id", historyId);
   return { ...h, thumbs };
 }
+
+// ---------- a past date we did (added by hand) ----------
+
+// Adds a date we already went on: an existing idea (idea_id) or a new one (idea fields).
+// Saves it in the history with thumbs and note, counts the thumbs on the idea,
+// and starts the cooldown if the date was less than cooldown_days ago.
+export async function addPast(hid: string, user: string | null, b: any) {
+  const { data: st } = await sb.from("date_settings").select("cooldown_days").eq("household_id", hid).single();
+  const on = String(b.date ?? "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(on)) throw new Error("a date is needed");
+  if (on > ilToday()) throw new Error("the date is in the future, use Pick for that");
+  const thumbs = b.thumbs === -1 ? -1 : b.thumbs === 1 ? 1 : null;
+  const n15 = (v: unknown, d: number) => Math.min(5, Math.max(1, Math.round(Number(v) || d)));
+
+  let idea: any = null;
+  let isNew = false;
+  if (b.idea_id) {
+    ({ data: idea } = await sb.from("date_ideas").select("*").eq("id", Number(b.idea_id)).eq("household_id", hid).single());
+    if (!idea) throw new Error("idea not found");
+  } else {
+    const title = String(b.title ?? "").trim().slice(0, 140);
+    if (!title) throw new Error("a title is needed");
+    const address = b.address ? String(b.address).trim().slice(0, 200) || null : null;
+    const { data, error } = await sb.from("date_ideas").insert({
+      household_id: hid, title,
+      description: b.description ? String(b.description).slice(0, 400) : null,
+      link: /^https?:\/\//.test(String(b.link ?? "")) ? String(b.link) : null,
+      address, kind: "evergreen",
+      type_tag: ["food", "nature", "culture", "sport", "home", "class", "show", "other"].includes(b.type_tag) ? b.type_tag : "other",
+      place: n15(b.place, 3), budget: n15(b.budget, 2), length: n15(b.length, 2), plan_time: n15(b.plan_time, 1), physical: n15(b.physical, 2),
+      months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], weather: "any",
+      // An idea we did not like is kept for the record but not suggested again.
+      source: "manual", status: thumbs === -1 ? "archived" : "active",
+      ...(address ? {} : { travel: 1, travel_checked_at: new Date().toISOString() }),
+    }).select("*").single();
+    if (error) throw error;
+    idea = data; isNew = true;
+  }
+
+  const { data: h, error } = await sb.from("date_history").insert({
+    household_id: hid, idea_id: idea.id, date_on: on, moved_from_tuesday: false,
+    prev_cooldown: idea.cooldown_until, picked_by: user, thumbs,
+    note: b.note ? String(b.note).slice(0, 500) : null,
+  }).select("*").single();
+  if (error) throw error;
+
+  const upd: Record<string, unknown> = {};
+  if (thumbs === 1) upd.rating_up = (idea.rating_up ?? 0) + 1;
+  if (thumbs === -1) upd.rating_down = (idea.rating_down ?? 0) + 1;
+  const cool = addDays(on, st?.cooldown_days ?? 21);
+  if (cool > ilToday() && (!idea.cooldown_until || cool > idea.cooldown_until)) upd.cooldown_until = cool;
+  if (Object.keys(upd).length) await sb.from("date_ideas").update(upd).eq("id", idea.id);
+  return { history: h, idea_id: idea.id, isNew, needsTravel: isNew && !!idea.address };
+}

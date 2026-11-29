@@ -341,7 +341,7 @@ window.settingsExtra = () => `<div class="card"><b>Weekly web scan</b>
 // ---------- History ----------
 async function histView() {
   const {data} = await db.from('date_history').select('*,date_ideas(title,type_tag)').eq('household_id', S.hid).eq('undone', false).order('date_on', {ascending: false}).limit(60);
-  $('#v').innerHTML = `<h2>Our dates</h2>` + ((data || []).map(h => `<div class="card"><b>${esc(h.date_ideas?.title)}</b>
+  $('#v').innerHTML = `<div class="row"><h2 style="flex:1">Our dates</h2><button class="btn pri" onclick="addPastDate()">+ Add a past date</button></div>` + ((data || []).map(h => `<div class="card"><b>${esc(h.date_ideas?.title)}</b>
     <div class="mute">${nice(h.date_on)}${h.moved_from_tuesday ? ' (moved from Tuesday)' : ''}</div>
     ${histExtra(h)}
     ${Date.now() - Date.parse(h.picked_at) < 864e5 ? `<button class="btn sm" onclick="undoPick(${h.id})">Undo</button>` : ''}</div>`).join('') || '<p class="mute">No dates yet.</p>');
@@ -353,6 +353,49 @@ function histExtra(h) {
     <button class="btn sm ${h.thumbs === 1 ? 'pri' : ''}" onclick="rateDate(${h.id}, ${h.thumbs === 1 ? 0 : 1})">👍</button>
     <button class="btn sm ${h.thumbs === -1 ? 'pri' : ''}" onclick="rateDate(${h.id}, ${h.thumbs === -1 ? 0 : -1})">👎</button>
     <input style="flex:1;margin:4px 0 0" placeholder="A note about the date" value="${esc(h.note)}" onchange="rateDate(${h.id}, ${h.thumbs ?? 0}, this.value)"></div>`;
+}
+// A date we already did and want to remember (and maybe do again).
+async function addPastDate() {
+  const {data: all} = await db.from('date_ideas').select('id,title,status').eq('household_id', S.hid).order('title');
+  const ideas = all || [];
+  const t = today(), d = new Date(t + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() - 2 + 7) % 7 || 7));          // last Tuesday
+  const lastTue = d.toISOString().slice(0, 10);
+  const num = (k, lbl, def) => `<label>${lbl}<select id="p_${k}">${[1, 2, 3, 4, 5].map(n => `<option ${n === def ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`;
+  const o = openModal(`<h3>Add a past date</h3>
+    <label>What did you do? (pick from the list or type a new one)<input id="p_title" list="p_list" autocomplete="off"></label>
+    <datalist id="p_list">${ideas.map(i => `<option value="${esc(i.title)}">`).join('')}</datalist>
+    <div id="p_new" class="mute">New idea. It goes to the Ideas list.</div>
+    <div id="p_more"><label>Address (empty = at home)<input id="p_address"></label>
+      <div class="grid2"><label>Type<select id="p_type_tag">${TYPES.map(x => `<option>${x}</option>`).join('')}</select></label>
+      ${num('place', 'Place 1 in .. 5 out', 3)}${num('budget', 'Budget 1 free .. 5 400+', 2)}${num('length', 'Length 1 short .. 5 long', 2)}
+      ${num('physical', 'Physical 1 relaxed .. 5 active', 2)}${num('plan_time', 'Plan 1 now .. 5 weeks', 1)}</div>
+      <label>Link<input id="p_link"></label></div>
+    <div class="grid2"><label>Date<input id="p_date" type="date" max="${t}" value="${lastTue}"></label>
+    <label>How was it?<select id="p_thumbs"><option value="1">👍 Loved it</option><option value="0">Okay</option><option value="-1">👎 Not again</option></select></label></div>
+    <label>Note<input id="p_note" placeholder="What was good, what to do next time"></label>
+    <p><button class="btn pri" id="p_save">Save</button> <button class="btn" onclick="this.closest('.ov').remove()">Cancel</button></p>`);
+  const match = () => { const v = o.querySelector('#p_title').value.trim().toLowerCase(); return ideas.find(i => i.title.toLowerCase() === v); };
+  const sync = () => { const m = match(); o.querySelector('#p_more').style.display = m ? 'none' : '';
+    o.querySelector('#p_new').textContent = m ? 'Already in our ideas ✓' : 'New idea. It goes to the Ideas list.'; };
+  o.querySelector('#p_title').oninput = sync; sync();
+  o.querySelector('#p_save').onclick = async () => {
+    const v = k => o.querySelector('#p_' + k).value.trim();
+    if (!v('title')) return toast('Write what you did');
+    if (!v('date') || v('date') > t) return toast('Pick a date in the past');
+    const m = match(), th = +v('thumbs');
+    const body = {date: v('date'), thumbs: th || null, note: v('note') || null};
+    if (m) body.idea_id = m.id;
+    else Object.assign(body, {title: v('title'), address: v('address') || null, link: v('link') || null, type_tag: v('type_tag'),
+      place: +v('place'), budget: +v('budget'), length: +v('length'), physical: +v('physical'), plan_time: +v('plan_time')});
+    o.querySelector('#p_save').disabled = true;
+    try {
+      const r = await api('add_past', body);
+      o.remove(); S.last = null;
+      toast(r.isNew ? (th === -1 ? 'Saved ✓ (it will not be suggested)' : 'Saved ✓ Added to our ideas') : 'Saved ✓');
+      histView();
+    } catch (e) { o.querySelector('#p_save').disabled = false; toast(e.message); }
+  };
 }
 async function rateDate(id, thumbs, note) {
   try { await api('rate', {history_id: id, thumbs: thumbs || null, ...(note !== undefined ? {note} : {})}); toast('Saved ✓'); if (note === undefined) histView(); }
@@ -366,7 +409,7 @@ async function setView() {
   $('#v').innerHTML = `<h2>Settings</h2><div class="card">
     <label>Cooldown after a date (days)<input id="s_cd" type="number" min="7" max="180" value="${st.cooldown_days}"></label>
     <label>Usual start time<input id="s_start" type="time" value="${st.date_start.slice(0, 5)}"></label>
-    <label>Home address (travel is worked out from here)<input id="s_home" value="${esc(st.home_address)}"></label>
+    <label>Home address (travel and weather are worked out from here; change it when you move)<input id="s_home" value="${esc(st.home_address)}"></label>
     <button class="btn pri" onclick="saveSettings()">Save</button></div>
     <div class="card"><b>Travel times</b><p class="mute">${count || 0} ideas still need travel times.</p>
     <button class="btn" onclick="runTravel()">Work them out now</button> <span id="tr_m" class="mute"></span></div>
@@ -376,12 +419,20 @@ async function setView() {
 async function saveSettings() {
   const cd = +$('#s_cd').value;
   if (!(cd >= 7 && cd <= 180)) return toast('Cooldown: 7 to 180 days');
-  const row = {cooldown_days: cd, date_start: $('#s_start').value, home_address: $('#s_home').value.trim()};
-  const homeChanged = row.home_address !== S.settings.home_address;
+  const home = $('#s_home').value.trim();
+  const homeChanged = home !== S.settings.home_address;
+  if (homeChanged && !confirm(`New home: ${home}\nAll travel times will be worked out again from here. OK?`)) return;
+  const row = {cooldown_days: cd, date_start: $('#s_start').value};
   const {error} = await db.from('date_settings').update(row).eq('household_id', S.hid);
   if (error) return toast(error.message);
-  if (homeChanged) await db.from('date_ideas').update({travel_checked_at: null}).eq('household_id', S.hid).not('address', 'is', null);
-  Object.assign(S.settings, row); toast('Saved ✓'); S.last = null; setView();
+  Object.assign(S.settings, row);
+  // A move: the server finds the new home on the map (weather) and resets all travel times.
+  if (homeChanged) {
+    try { const r = await api('set_home', {address: home}); Object.assign(S.settings, {home_address: home, home_lat: r.lat, home_lon: r.lon}); }
+    catch (e) { return toast('Address: ' + e.message); }
+  }
+  toast('Saved ✓'); S.last = null; await setView();
+  if (homeChanged) runTravel();
 }
 async function runTravel() {
   $('#tr_m').textContent = 'Working…';

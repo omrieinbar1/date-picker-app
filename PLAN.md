@@ -129,3 +129,24 @@ About 8 web searches a week ($10 per 1,000) plus Haiku tokens: roughly 1 to 3 IL
 - Web search: country "IL" is not supported in the search location, so only the time zone is sent.
 - Bot group: webhook is set. The group is saved the first time someone writes `/start` in the Dates group.
 - The temporary `date-envcheck` function can be deleted.
+
+## Feature: add a past date we did (2026-11-29)
+**Why:** Omri asked to put in dates we already did and liked, so the app knows them and can suggest them again.
+**What:**
+- History tab: new button "+ Add a past date". Form: what you did (pick an idea from the list, or type a new one), the date (default last Tuesday, no future dates), how was it (👍 loved it / okay / 👎 not again), a note.
+- A new title becomes a new idea (source `manual`). Extra fields for a new idea: address, type, place, budget, length, physical, plan time, link. A new idea rated 👎 is kept for the record but archived, so it is not suggested.
+- Server: `date-api` action `add_past` (`addPast()` in `_shared/match.ts`). It saves a `date_history` row with thumbs and note, adds the thumbs to the idea's `rating_up` / `rating_down` (liked ideas rank higher), and starts the cooldown when the date was less than `cooldown_days` ago. A new idea with an address gets travel times right away.
+- No database change.
+
+## Feature: change home address when we move (2026-11-29)
+**Why:** Omri asked to be able to change the home address for the next move.
+**What:**
+- Settings tab: the home address field already existed. Now saving a new address asks "OK?" first, then:
+  - `date-api` action `set_home`: finds the address on Google Maps (`locate()` in `_shared/common.ts`, Routes API start point), saves `home_address`, `home_lat`, `home_lon` (the weather uses lat/lon), and marks all travel times to be worked out again.
+  - The app then runs the travel times right away (15 ideas per call, about 4 Google calls per idea; well inside the free tier).
+- Weekly scan prompt no longer says "Ramat Gan" by hand; it uses the saved home address.
+- No database change.
+
+## Feature: /help in the bot links to the website (2026-11-29)
+**Why:** Omri asked that the bot's help command gives the website link.
+**What:** `/help` (and `/start`) now end with the site link (`date_settings.site_url`) and an "Open the app" button. New `helpMessage()` in `date-bot/index.ts`. No database change.

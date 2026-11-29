@@ -1,8 +1,8 @@
 // Supabase Edge Function: date-api
 // Backend for the date picker web app. Deployed with verify_jwt = false:
 // it checks the caller itself (logged-in household member, or the internal key for cron).
-import { caller, computeTravel, CORS, internalKey, json, sb } from "../_shared/common.ts";
-import { pick, rate, suggest, unpick } from "../_shared/match.ts";
+import { caller, computeTravel, CORS, internalKey, json, locate, sb } from "../_shared/common.ts";
+import { addPast, pick, rate, suggest, unpick } from "../_shared/match.ts";
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
@@ -30,6 +30,29 @@ Deno.serve(async (req) => {
       case "rate": {
         const t = body.thumbs === 1 ? 1 : body.thumbs === -1 ? -1 : null;
         return json({ ok: true, history: await rate(hid, Number(body.history_id), t, body.note) });
+      }
+
+      // A date we already did (new or existing idea), with thumbs and a note.
+      case "add_past": {
+        const r = await addPast(hid, user, body);
+        if (r.needsTravel) {
+          const { data: st } = await sb.from("date_settings").select("home_address,date_start").eq("household_id", hid).single();
+          const { data: i } = await sb.from("date_ideas").select("id,address,event_start").eq("id", r.idea_id).single();
+          try { if (st && i) await computeTravel(i, st.home_address, String(st.date_start).slice(0, 5)); } catch (e) { console.error("travel", e); }
+        }
+        return json({ ok: true, ...r });
+      }
+
+      // We moved: new home address. Finds the place on the map (for the weather)
+      // and marks all travel times to be worked out again.
+      case "set_home": {
+        const address = String(body.address ?? "").trim().slice(0, 200);
+        if (address.length < 5) return json({ error: "write the full address" }, 400);
+        const ll = await locate(address);
+        if (!ll) return json({ error: "Google Maps could not find this address" }, 400);
+        await sb.from("date_settings").update({ home_address: address, home_lat: ll.lat, home_lon: ll.lon }).eq("household_id", hid);
+        await sb.from("date_ideas").update({ travel_checked_at: null }).eq("household_id", hid).not("address", "is", null);
+        return json({ ok: true, ...ll });
       }
 
       // Travel times for one idea, or for up to 15 ideas that have none yet.

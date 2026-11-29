@@ -138,6 +138,16 @@ async function setup(hid: string) {
   return { chat, webhook: hook.ok };
 }
 
+// /help and /start: how the bot works, with a link to the website.
+async function helpMessage(hid: string, chat: number) {
+  const { data: st } = await sb.from("date_settings").select("site_url").eq("household_id", hid).single();
+  const url = st?.site_url;
+  return tg("sendMessage", {
+    chat_id: chat, text: HELP + (url ? `\n\n🌐 ${url}` : ""), link_preview_options: { is_disabled: true },
+    reply_markup: url ? { inline_keyboard: [[{ text: "Open the app", url }]] } : undefined,
+  });
+}
+
 async function onUpdate(hid: string, up: any) {
   const { data } = await sb.from("date_settings").select("tg_chat_id").eq("household_id", hid).single();
   const st = data ?? { tg_chat_id: null };
@@ -182,7 +192,7 @@ async function onUpdate(hid: string, up: any) {
   const cmd = text.split(/[\s@]/)[0].toLowerCase();
   if (cmd === "/date") await ideasMessage(hid, chat.id);
   else if (cmd === "/events") await eventsMessage(hid, chat.id);
-  else if (cmd === "/help" || cmd === "/start") await tg("sendMessage", { chat_id: chat.id, text: HELP });
+  else if (cmd === "/help" || cmd === "/start") await helpMessage(hid, chat.id);
 }
 
 Deno.serve(async (req) => {

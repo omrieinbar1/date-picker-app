@@ -3,6 +3,7 @@
 // it checks the caller itself (logged-in household member, or the internal key for cron).
 import { caller, computeTravel, CORS, internalKey, json, locate, sb } from "../_shared/common.ts";
 import { addPast, pick, rate, suggest, unpick } from "../_shared/match.ts";
+import { findPlacesNext } from "../_shared/details.ts";
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
@@ -69,6 +70,19 @@ Deno.serve(async (req) => {
         const { count } = await sb.from("date_ideas").select("id", { count: "exact", head: true })
           .eq("household_id", hid).is("travel_checked_at", null).neq("status", "archived").not("address", "is", null);
         return json({ ok: true, done: out, left: count ?? 0 });
+      }
+
+      // Real places for one idea (idea_id), or for the next 4 ideas without places.
+      case "places": {
+        const r = await findPlacesNext(hid, body.idea_id ? Number(body.idea_id) : undefined);
+        // New addresses need new travel times.
+        const { data: st } = await sb.from("date_settings").select("home_address,date_start").eq("household_id", hid).single();
+        const { data: list } = await sb.from("date_ideas").select("id,address,event_start").in("id", r.done.map((d: any) => d.id))
+          .is("travel_checked_at", null).not("address", "is", null);
+        for (const i of list ?? []) {
+          try { if (st) await computeTravel(i, st.home_address, String(st.date_start).slice(0, 5)); } catch (e) { console.error("travel", e); }
+        }
+        return json({ ok: true, ...r });
       }
 
       // "Scan now" button: runs the weekly web scan right away.

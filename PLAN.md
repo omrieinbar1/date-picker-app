@@ -129,3 +129,11 @@ About 8 web searches a week ($10 per 1,000) plus Haiku tokens: roughly 1 to 3 IL
 - Web search: country "IL" is not supported in the search location, so only the time zone is sent.
 - Bot group: webhook is set. The group is saved the first time someone writes `/start` in the Dates group.
 - The temporary `date-envcheck` function can be deleted.
+
+## Feature: add a past date we did (2026-11-29)
+**Why:** Omri asked to put in dates we already did and liked, so the app knows them and can suggest them again.
+**What:**
+- History tab: new button "+ Add a past date". Form: what you did (pick an idea from the list, or type a new one), the date (default last Tuesday, no future dates), how was it (👍 loved it / okay / 👎 not again), a note.
+- A new title becomes a new idea (source `manual`). Extra fields for a new idea: address, type, place, budget, length, physical, plan time, link. A new idea rated 👎 is kept for the record but archived, so it is not suggested.
+- Server: `date-api` action `add_past` (`addPast()` in `_shared/match.ts`). It saves a `date_history` row with thumbs and note, adds the thumbs to the idea's `rating_up` / `rating_down` (liked ideas rank higher), and starts the cooldown when the date was less than `cooldown_days` ago. A new idea with an address gets travel times right away.
+- No database change.

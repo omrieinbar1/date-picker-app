@@ -150,3 +150,17 @@ About 8 web searches a week ($10 per 1,000) plus Haiku tokens: roughly 1 to 3 IL
 ## Feature: /help in the bot links to the website (2026-11-29)
 **Why:** Omri asked that the bot's help command gives the website link.
 **What:** `/help` (and `/start`) now end with the site link (`date_settings.site_url`) and an "Open the app" button. New `helpMessage()` in `date-bot/index.ts`. No database change.
+
+## Feature: real places, prices and Google Maps for each idea (2026-11-29)
+**Why:** Omri: the ideas were vague (for example "3 dessert spots" with no names, and "under 100 ₪" looked too cheap for 3 fancy Tel Aviv desserts). He wants to know where, what to search in Google Maps, and real prices.
+**What:**
+- New columns on `date_ideas` (migration `004_date_places.sql`): `places` jsonb list of `{name, area, what, price_ils, maps_query, link}`, `plan` text (how the evening goes + note + total for both), `details_checked_at`.
+- Place finder `_shared/details.ts`: Claude Sonnet + web search (basic search tool, about 5 searches), 1 idea per call. Haiku gave vague places (1 search, one famous chain), so the finder uses the stronger model. Gives 1-4 real places open on weekday evenings, a rough price for both at each place, a total, and a note. It fixes the `budget` slider from the real total and points `address` at the first place (then travel times are worked out again).
+- `date-api` action `places`: one idea (`idea_id`) or the next idea without places (returns `left` and token counts).
+- Time limit: Edge Functions are stopped after 150 s. Sonnet with 6 searches for 3 ideas went over that and was killed with nothing saved. Now one idea per call, and `askWeb` has a time budget (115 s here) and stops cleanly.
+- Bug found: text with citations comes in many pieces. Joining them with new lines broke the JSON; they are now joined with no gap.
+- Web search code moved to `_shared/claude.ts` (`askWeb`, `parseTagged`, `cleanPlaces`), used by both the scan and the place finder.
+- Weekly scan: every new idea comes with `plan` and `places`. For the non-event ideas, the scan also reads date idea pages, blogs and forums (Hebrew and English, Reddit) and fits them to real places near home.
+- App: idea cards (Pick, Events, Ideas, Inbox) show "how it goes" and the places, each with a 📍 Google Maps button. Ideas tab: "🔎 Find places" button per idea. A new idea added by hand gets places right away.
+- Bot: each idea line shows the places as Google Maps links.
+- One time run (Omri approved, about 5 ₪): all 60 starter ideas.

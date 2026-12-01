@@ -41,7 +41,11 @@ function line(n: number, i: any): string {
     if (i.transit_min != null) bits.push(`🚌 ${i.transit_min} min${i.transit_back_ok === false ? " (no bus back late)" : ""}`);
   }
   const ev = i.kind === "event" && i.event_start ? `🎫 ${niceDate(ilToday(new Date(i.event_start)))} ${ilTime(i.event_start)}${i.move_note ? ` (${i.move_note})` : ""}\n   ` : "";
-  return `<b>${n}. ${esc(i.title)}</b>\n   ${ev}${bits.join(" · ")}${i.link ? `\n   <a href="${esc(i.link)}">details</a>` : ""}`;
+  const ps = Array.isArray(i.places) ? i.places : [];
+  const where = ps.length
+    ? `\n   📍 ${ps.map((p: any) => `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.maps_query || p.name)}">${esc(p.name)}</a>`).join(" → ")}`
+    : "";
+  return `<b>${n}. ${esc(i.title)}</b>\n   ${ev}${bits.join(" · ")}${where}${i.link ? `\n   <a href="${esc(i.link)}">details</a>` : ""}`;
 }
 
 // The Sunday message (also /date).

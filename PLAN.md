@@ -158,6 +158,7 @@ About 8 web searches a week ($10 per 1,000) plus Haiku tokens: roughly 1 to 3 IL
 - Place finder `_shared/details.ts`: Claude Sonnet + web search (basic search tool, about 5 searches), 1 idea per call. Haiku gave vague places (1 search, one famous chain), so the finder uses the stronger model. Gives 1-4 real places open on weekday evenings, a rough price for both at each place, a total, and a note. It fixes the `budget` slider from the real total and points `address` at the first place (then travel times are worked out again).
 - `date-api` action `places`: one idea (`idea_id`) or the next idea without places (returns `left` and token counts).
 - Time limit: Edge Functions are stopped after 150 s. Sonnet with 6 searches for 3 ideas went over that and was killed with nothing saved. Now one idea per call, and `askWeb` has a time budget (115 s here) and stops cleanly.
+- Weekly scan has the same time limit: web search gets up to 110 s in total (a second try only starts in the first 70 s), so there is time left to save ideas and work out travel times.
 - Bug found: text with citations comes in many pieces. Joining them with new lines broke the JSON; they are now joined with no gap.
 - Web search code moved to `_shared/claude.ts` (`askWeb`, `parseTagged`, `cleanPlaces`), used by both the scan and the place finder.
 - Weekly scan: every new idea comes with `plan` and `places`. For the non-event ideas, the scan also reads date idea pages, blogs and forums (Hebrew and English, Reddit) and fits them to real places near home.

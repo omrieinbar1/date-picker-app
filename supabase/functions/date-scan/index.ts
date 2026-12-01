@@ -116,10 +116,13 @@ export async function runScan(hid: string) {
 
   const added: any[] = [];
   let searches = 0, tries = 0;
-  while (added.length < min && tries < 2) {
+  // Edge Functions are stopped after 150 s: web search gets up to 110 s in total,
+  // so there is time left to save the ideas and work out travel times.
+  const t0 = Date.now();
+  while (added.length < min && tries < 2 && Date.now() - t0 < 70_000) {
     tries++;
     const extra = tries > 1 ? "\nThe first search found too few. Look wider: more cities in Gush Dan, more kinds of events, and new places.\n" : "";
-    const r = await askWeb(prompt(st, sources ?? [], [...knownT, ...added.map((a) => a.title)], max - added.length, extra));
+    const r = await askWeb(prompt(st, sources ?? [], [...knownT, ...added.map((a) => a.title)], max - added.length, extra), 8, undefined, { budgetMs: 110_000 - (Date.now() - t0) });
     searches += r.searches;
     for (const x of parseTagged(r.text, "ideas")) {
       const c = clean(x, hid);

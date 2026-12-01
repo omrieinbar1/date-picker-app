@@ -38,6 +38,7 @@ label{display:block;font-size:14px;color:var(--mute)}
 .idea h4{margin:0 0 4px;font-size:18px}
 .idea a{color:var(--acc2)}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.places{margin:6px 0;padding:6px 10px;border-left:3px solid #e8a;background:rgba(232,136,170,.08);border-radius:6px}.places ol{margin:4px 0 0;padding-left:20px}.places li{margin:4px 0}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
 .months{display:grid;grid-template-columns:repeat(6,1fr);gap:4px}.months label{font-size:13px}.months input{width:auto;margin:0 3px 0 0}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#000c;padding:10px 16px;border-radius:12px;display:none;z-index:9}
@@ -154,10 +155,29 @@ function mapLinks(i) {
   return `<a href="https://www.google.com/maps/dir/?api=1&origin=${o}&destination=${a}&travelmode=transit" target="_blank">route</a> ·
     <a href="https://moovitapp.com/?to=${a}&from=${o}" target="_blank">Moovit</a>`;
 }
+// Real places (from the web search): name, area, what to get, price, Google Maps button.
+const mapsUrl = q => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
+function placesHtml(i) {
+  const ps = Array.isArray(i.places) ? i.places : [];
+  if (!i.plan && !ps.length) return '';
+  return `<div class="places">${i.plan ? `<div>${esc(i.plan)}</div>` : ''}${ps.length ? `<ol>${ps.map(p => `<li><b>${esc(p.name)}</b>${p.area ? ` · ${esc(p.area)}` : ''}
+    ${p.what ? `<div class="mute">${esc(p.what)}${p.price_ils != null ? ` · about ${p.price_ils} ₪ for both` : ''}</div>` : (p.price_ils != null ? `<div class="mute">about ${p.price_ils} ₪ for both</div>` : '')}
+    <a href="${mapsUrl(p.maps_query || p.name)}" target="_blank">📍 Google Maps</a>${p.link ? ` · <a href="${esc(p.link)}" target="_blank">site</a>` : ''}</li>`).join('')}</ol>` : ''}</div>`;
+}
+async function findPlaces(id, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = 'Searching… (about 30 s)'; }
+  try {
+    const r = await api('places', {idea_id: id});
+    const d = r.done[0];
+    toast(d ? `Found: ${d.places.join(', ') || 'no places needed'}` : 'Nothing found');
+    S.last = null; render();
+  } catch (e) { toast(e.message); if (btn) { btn.disabled = false; btn.textContent = '🔎 Find places'; } }
+}
 function ideaCard(i, pickDate) {
   return `<div class="card idea" id="idea${i.id}">${i.score != null ? `<span class="score">fit ${(5 - i.score).toFixed(1)}</span>` : ''}
     <h4>${esc(i.title)}</h4>${chips(i)}
     ${i.description ? `<div>${esc(i.description)}</div>` : ''}
+    ${placesHtml(i)}
     <div class="mute">${i.link ? `<a href="${esc(i.link)}" target="_blank">details</a> · ` : ''}${mapLinks(i)}</div>
     ${pickDate !== undefined ? `<button class="btn pri" onclick="pickIdea(${i.id}, '${pickDate}')">We pick this</button>` : ''}
   </div>`;
@@ -249,7 +269,8 @@ async function ideasView() {
 }
 function listIdeas(list) {
   return list.map(i => `<div class="card idea"><h4>${esc(i.title)}</h4>${chips(i)}
-    <button class="btn sm" onclick="editIdea(${i.id})">Edit</button> <button class="btn sm" onclick="pickIdea(${i.id}, '${i.kind === 'event' && i.event_start ? ilDay(i.event_start) : (S.last?.date || today())}')">Pick</button></div>`).join('');
+    ${i.description ? `<div>${esc(i.description)}</div>` : ''}${placesHtml(i)}
+    <button class="btn sm" onclick="editIdea(${i.id})">Edit</button> <button class="btn sm" onclick="findPlaces(${i.id}, this)">🔎 ${i.places?.length ? 'Find places again' : 'Find places'}</button> <button class="btn sm" onclick="pickIdea(${i.id}, '${i.kind === 'event' && i.event_start ? ilDay(i.event_start) : (S.last?.date || today())}')">Pick</button></div>`).join('');
 }
 function filterIdeas(q) {
   q = q.toLowerCase();
@@ -289,7 +310,8 @@ function editIdea(id) {
     const {data, error} = await q;
     if (error) return toast(error.message);
     o.remove(); toast('Saved ✓');
-    if (addrChanged && row.address) api('travel', {idea_id: data.id}).then(() => toast('Travel times added ✓')).catch(e => toast('Travel: ' + e.message));
+    if (!id && row.kind === 'evergreen') api('places', {idea_id: data.id}).then(r => toast(`Places found: ${r.done[0]?.places.join(', ') || 'none'}`)).catch(e => toast('Places: ' + e.message));
+    else if (addrChanged && row.address) api('travel', {idea_id: data.id}).then(() => toast('Travel times added ✓')).catch(e => toast('Travel: ' + e.message));
     S.last = null; ideasView();
   };
   if (id) o.querySelector('#f_arch').onclick = async () => { await db.from('date_ideas').update({status: 'archived'}).eq('id', id); o.remove(); toast('Archived'); ideasView(); };
@@ -311,7 +333,7 @@ async function inboxView() {
   S.ideas = data || [];
   $('#v').innerHTML = `<h2>Inbox</h2><p class="mute">New ideas from the weekly web scan (Sunday 18:00). Keep the good ones, toss the rest.</p>` +
     (S.ideas.length ? S.ideas.map(i => `<div class="card idea" id="in${i.id}"><h4>${esc(i.title)}</h4>${chips(i)}
-      ${i.description ? `<div>${esc(i.description)}</div>` : ''}<div class="mute">${i.link ? `<a href="${esc(i.link)}" target="_blank">details</a>` : ''}</div>
+      ${i.description ? `<div>${esc(i.description)}</div>` : ''}${placesHtml(i)}<div class="mute">${i.link ? `<a href="${esc(i.link)}" target="_blank">details</a>` : ''}</div>
       <button class="btn pri" onclick="inboxSet(${i.id}, 'active')">👍 Keep</button> <button class="btn" onclick="inboxSet(${i.id}, 'archived')">👎 Toss</button> <button class="btn sm" onclick="editIdea(${i.id})">Edit</button></div>`).join('')
       + `<p><button class="btn" onclick="inboxAll()">Keep all</button></p>`
     : '<p class="mute">Empty. New ideas come every Sunday.</p>');

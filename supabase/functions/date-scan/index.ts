@@ -1,16 +1,13 @@
 // Supabase Edge Function: date-scan
 // Weekly web scan for new date ideas and events. Called by cron (Sunday ~18:00 Israel time,
 // internal key) or by the "Scan now" button (logged-in user). New ideas land in the inbox.
-// Secrets: ANTHROPIC_API_KEY (shared with the budget bot), GOOGLE_MAPS_SECRET (travel times).
-import Anthropic from "npm:@anthropic-ai/sdk@1.8.0";
+// Secrets: ANTHROPIC_API_KEY (shared with the budget bot, see _shared/claude.ts), GOOGLE_MAPS_SECRET (travel times).
 import { addDays, caller, computeTravel, CORS, ilClock, ilLocal, ilToday, json, sb, weekday } from "../_shared/common.ts";
+import { askWeb, cleanPlaces, parseTagged } from "../_shared/claude.ts";
 
-const MODEL = "claude-haiku-5-5";
 const TYPES = ["food", "nature", "culture", "sport", "home", "class", "show", "other"];
 const WEATHER = ["any", "dry", "dry_mild", "rain_ok"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-const anthropic = new Anthropic({ apiKey: Deno.env.get("ANTHROPIC_API_KEY") });
 
 const clamp = (v: unknown) => Math.min(5, Math.max(1, Math.round(Number(v) || 3)));
 
@@ -31,7 +28,12 @@ Rules for events:
 - Date between ${today} and ${end21}. Only if the ticket costs more than 150 ILS per person it may be up to ${end61}.
 - Give the real start time and a link to the event or ticket page.
 
-Good places to look first: ${sources.map((s) => `${s.name} (${s.url})`).join(", ")}.
+Good places to look first for events: ${sources.map((s) => `${s.name} (${s.url})`).join(", ")}.
+
+For the places and activities (the non-event third): also read date idea pages, blogs and forums, in Hebrew
+(for example searches like "רעיונות לדייט", "דייט בתל אביב", "דייט זוגי בערב") and English (date idea lists,
+Reddit threads like r/TelAviv and r/Israel, couples blogs). Take the good ideas you find there and fit them to
+REAL places open on weekday evenings near the couple's home (close by first, up to about 1 hour away). Every idea must name its real places (see places below).
 
 Do NOT return any of these (we already have them): ${known.slice(0, 250).join("; ") || "none"}.
 ${extra}
@@ -51,57 +53,14 @@ Other fields:
 - event_start / event_end: local Israel time "YYYY-MM-DDTHH:MM" (events only, else null)
 - ticket_price_ils: price per person in ILS for events (null if free or unknown)
 - link: a page about it
+- plan: one or two short sentences: how the evening goes, in order
+- places: 1 to 4 REAL places (the venue for an event; 3-4 for a crawl or tour). Each: name (Hebrew names as written),
+  area (street or neighborhood and city), what (what to order or do), price_ils (rough price for BOTH at this place),
+  maps_query (what to type in Google Maps), link (or null)
+- budget must match the real prices you found
 
 When done, answer with ONLY this, no other text:
-<ideas>[{"title":"","description":"","kind":"","type_tag":"","address":"","link":"","place":3,"budget":3,"length":3,"plan_time":3,"physical":2,"months":[${month}],"weather":"any","event_start":null,"event_end":null,"ticket_price_ils":null}]</ideas>`;
-}
-
-// One Claude run with web search; continues on pause_turn. Falls back to the basic search tool if needed.
-async function ask(text: string): Promise<{ text: string; searches: number }> {
-  const messages: Anthropic.MessageParam[] = [{ role: "user", content: text }];
-  let toolType = "web_search_20260209";
-  let searches = 0;
-  for (let round = 0; round < 4; round++) {
-    let res: Anthropic.Message;
-    try {
-      res = await anthropic.messages.create({
-        model: MODEL,
-        max_tokens: 16000,
-        tools: [{
-          type: toolType, name: "web_search", max_uses: 8,
-          // Country "IL" is not supported by web search, so only the time zone is given.
-          user_location: { type: "approximate", timezone: "Asia/Jerusalem" },
-        } as any],
-        messages,
-      });
-    } catch (e) {
-      if (e instanceof Anthropic.BadRequestError && toolType !== "web_search_20250305") {
-        toolType = "web_search_20250305";
-        round--;
-        continue;
-      }
-      throw e;
-    }
-    searches += (res.usage as any)?.server_tool_use?.web_search_requests ?? 0;
-    if (res.stop_reason === "pause_turn") {
-      messages.push({ role: "assistant", content: res.content });
-      continue;
-    }
-    const out = res.content.filter((b) => b.type === "text").map((b: any) => b.text).join("\n");
-    return { text: out, searches };
-  }
-  throw new Error("scan did not finish");
-}
-
-function parseIdeas(text: string): any[] {
-  const m = text.match(/<ideas>([\s\S]*?)<\/ideas>/) ?? text.match(/(\[[\s\S]*\])/);
-  if (!m) return [];
-  try {
-    const arr = JSON.parse(m[1]);
-    return Array.isArray(arr) ? arr : [];
-  } catch {
-    return [];
-  }
+<ideas>[{"title":"","description":"","kind":"","type_tag":"","address":"","link":"","place":3,"budget":3,"length":3,"plan_time":3,"physical":2,"months":[${month}],"weather":"any","event_start":null,"event_end":null,"ticket_price_ils":null,"plan":"","places":[{"name":"","area":"","what":"","price_ils":0,"maps_query":"","link":null}]}]</ideas>`;
 }
 
 // Clean one idea from Claude; null if it breaks the rules.
@@ -139,6 +98,9 @@ function clean(x: any, hid: string): any | null {
     weather: WEATHER.includes(x.weather) ? x.weather : "any",
     event_start, event_end,
     ticket_price_ils: price,
+    plan: x.plan ? String(x.plan).trim().slice(0, 400) : null,
+    places: cleanPlaces(x.places),
+    details_checked_at: new Date().toISOString(),
     source: "scan",
     status: "inbox",
   };
@@ -157,9 +119,9 @@ export async function runScan(hid: string) {
   while (added.length < min && tries < 2) {
     tries++;
     const extra = tries > 1 ? "\nThe first search found too few. Look wider: more cities in Gush Dan, more kinds of events, and new places.\n" : "";
-    const r = await ask(prompt(st, sources ?? [], [...knownT, ...added.map((a) => a.title)], max - added.length, extra));
+    const r = await askWeb(prompt(st, sources ?? [], [...knownT, ...added.map((a) => a.title)], max - added.length, extra));
     searches += r.searches;
-    for (const x of parseIdeas(r.text)) {
+    for (const x of parseTagged(r.text, "ideas")) {
       const c = clean(x, hid);
       if (!c) continue;
       const t = c.title.toLowerCase();

@@ -151,6 +151,56 @@ About 8 web searches a week ($10 per 1,000) plus Haiku tokens: roughly 1 to 3 IL
 **Why:** Omri asked that the bot's help command gives the website link.
 **What:** `/help` (and `/start`) now end with the site link (`date_settings.site_url`) and an "Open the app" button. New `helpMessage()` in `date-bot/index.ts`. No database change.
 
+---
+
+# Chores bot (separate bot, same repo) (2026-11-29)
+
+A Telegram bot in our home group that keeps the house chores list and nags. It shares this repo and the
+Supabase project, but it is its own bot (`CHORES_BOT_TOKEN`), its own function and its own `chores_*` tables.
+
+**Choices (Omri, 2026-11-29)**
+- New bot, not the budget or date bot (1A).
+- Bot hears only messages meant for it (2A): the ➕ button, a reply to its list, a tag, or a message
+  that starts with "בוט" / "бот" / "bot". Note: the bot must be a group admin (to delete messages), and
+  Telegram sends admins every message. The code drops all other messages right away and saves nothing.
+  "@בוט" can't be a real tag (bot usernames are English), so the keyword is the Hebrew way.
+- Chores can have a person, a due day, a due time and a repeat. Morning list at 08:00, can be changed
+  in free text ("תזכיר כל בוקר ב-7:30", "no morning reminder").
+
+**How the chat stays clean**
+- One list message only. On every change the bot deletes the old list and sends a new one at the
+  bottom (silent). Button taps (✅, ↩️) edit the list in place.
+- Messages to the bot, its "write the chore" prompts, help and "didn't get it" answers are deleted
+  with the next list. A message the bot did not understand is kept so nothing is lost.
+- Morning list (with a sound) tags who has chores today. Chores with a time get a ping at that time.
+- Telegram lets a bot delete only for 48 hours, so the list is sent fresh at least every 40 hours.
+- Optional "list always at the bottom" (say "keep the list always at the bottom"): the list moves down
+  after every family message.
+
+**Using it**
+- ➕ Add chore → write "לשטוף רצפה עד שישי, עומרי". One message can hold several chores.
+- ✅ n under the list = done. Repeating chores come back with the next date. ↩️ Undo for the last one.
+- Free text: "סיימתי 3", "готово 2", "תמחק את 4", "תעביר את 2 למחר", "вынести мусор каждый вторник".
+- /list, /help.
+
+**Files**
+- `supabase/migrations/chores_001_core.sql`: `chores_settings`, `chores_people`, `chores`,
+  `chores_private` (webhook + cron key), RLS by household, cron `chores-tick` every 15 minutes.
+- `supabase/functions/chores-bot/index.ts`: webhook, Haiku parsing, list, tick, `setup` action.
+  Uses `_shared/common.ts`.
+
+**Deploy (when Omri says)**
+1. Omri: make the bot in BotFather, save the token as secret `CHORES_BOT_TOKEN`.
+2. Run `chores_001_core.sql` (Omri approves the SQL).
+3. Deploy `chores-bot` (entry `chores-bot/index.ts` + `_shared/*.ts`, verify_jwt off).
+4. Omri: add the bot to the home group as admin with "Delete messages".
+5. Call action `setup` (net.http_post with the `x-chores-key` header from `chores_private`).
+   It sets the webhook, finds the group and sends the first list.
+
+**Cost**: Haiku about 1 cent per 10 messages to the bot. Edge Function calls (about 3,000 a month
+for the tick) are inside the free plan.
+
+**Live status**: code written, not deployed yet.
 ## Feature: real places, prices and Google Maps for each idea (2026-11-29)
 **Why:** Omri: the ideas were vague (for example "3 dessert spots" with no names, and "under 100 ₪" looked too cheap for 3 fancy Tel Aviv desserts). He wants to know where, what to search in Google Maps, and real prices.
 **What:**

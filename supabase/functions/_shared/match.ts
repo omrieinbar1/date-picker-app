@@ -192,11 +192,22 @@ export async function pick(hid: string, ideaId: number, dateOn: string, user: st
   return { history: h, idea, on, cooldown, calendar, calendarError };
 }
 
+// Undo a pick, or "we didn't go": works any time, also after the date.
+// The date leaves the history, the idea can be suggested again, thumbs on it are taken back,
+// and a calendar event is removed.
 export async function unpick(hid: string, historyId: number) {
   const { data: h } = await sb.from("date_history").select("*").eq("id", historyId).eq("household_id", hid).single();
   if (!h) throw new Error("not found");
-  if (Date.now() - Date.parse(h.picked_at) > 24 * 3600000) throw new Error("undo is only possible for 24 hours");
-  await sb.from("date_ideas").update({ cooldown_until: h.prev_cooldown }).eq("id", h.idea_id);
+  if (h.undone) return h;
+  const { data: idea } = await sb.from("date_ideas").select("rating_up,rating_down").eq("id", h.idea_id).single();
+  const upd: Record<string, unknown> = {};
+  if (h.thumbs === 1) upd.rating_up = Math.max(0, (idea?.rating_up ?? 0) - 1);
+  if (h.thumbs === -1) upd.rating_down = Math.max(0, (idea?.rating_down ?? 0) - 1);
+  // Rest time goes back, unless the idea was picked again later.
+  const { count: later } = await sb.from("date_history").select("id", { count: "exact", head: true })
+    .eq("idea_id", h.idea_id).eq("undone", false).gt("picked_at", h.picked_at);
+  if (!later) upd.cooldown_until = h.prev_cooldown;
+  if (Object.keys(upd).length) await sb.from("date_ideas").update(upd).eq("id", h.idea_id);
   await sb.from("date_history").update({ undone: true }).eq("id", historyId);
   if (h.calendar_event_id) {
     try { await removeEvent(h.calendar_event_id); } catch (e) { console.error(e); }

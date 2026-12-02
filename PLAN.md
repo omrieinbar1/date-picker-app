@@ -165,3 +165,11 @@ About 8 web searches a week ($10 per 1,000) plus Haiku tokens: roughly 1 to 3 IL
 - App: idea cards (Pick, Events, Ideas, Inbox) show "how it goes" and the places, each with a 📍 Google Maps button. Ideas tab: "🔎 Find places" button per idea. A new idea added by hand gets places right away.
 - Bot: each idea line shows the places as Google Maps links.
 - One time run (Omri approved, about 5 ₪): all 60 starter ideas.
+
+## Feature: "We didn't go" on a picked date, any time (2026-12-02)
+**Why:** Omri: they picked a date in the app and in the end did not do it. Undo only worked for 24 hours after the pick, so it could not be fixed after the date time passed.
+**What:**
+- `unpick` in `_shared/match.ts` has no time limit now. It also takes back thumbs given on that date, and gives the rest time (cooldown) back only if the idea was not picked again later. A calendar event is removed, as before.
+- App, History tab: each date has a button. Before the date it says "Undo pick", after the date "We didn't go" (asks to confirm first).
+- Bot: the Wednesday "how was it?" message has a third button "🚫 We didn't go".
+- No database change. The date is marked `undone` and leaves the history.

@@ -5,7 +5,7 @@
 //  - action "setup" (internal key): finds the group, sets the webhook and the command menu.
 // Secrets: DATE_BOT_TOKEN. The webhook secret is the internal key from date_private.
 import { addDays, CORS, household, ilClock, ilToday, internalKey, json, niceDate, sb } from "../_shared/common.ts";
-import { pick, rate, suggest } from "../_shared/match.ts";
+import { pick, rate, suggest, unpick } from "../_shared/match.ts";
 import { addEvent, removeEvent } from "../_shared/calendar.ts";
 
 const TG = `https://api.telegram.org/bot${(Deno.env.get("DATE_BOT_TOKEN") ?? "").trim()}`;
@@ -92,7 +92,7 @@ async function feedback(hid: string, chat: number) {
   for (const h of data ?? []) {
     await tg("sendMessage", {
       chat_id: chat, text: `☀️ How was <b>${esc((h as any).date_ideas?.title)}</b>?`, parse_mode: "HTML",
-      reply_markup: { inline_keyboard: [[{ text: "👍 Loved it", callback_data: `r:${h.id}:1` }, { text: "👎 Not again", callback_data: `r:${h.id}:-1` }]] },
+      reply_markup: { inline_keyboard: [[{ text: "👍 Loved it", callback_data: `r:${h.id}:1` }, { text: "👎 Not again", callback_data: `r:${h.id}:-1` }], [{ text: "🚫 We didn't go", callback_data: `u:${h.id}` }]] },
     });
   }
   return (data ?? []).length;
@@ -179,6 +179,12 @@ async function onUpdate(hid: string, up: any) {
           text: `✅ <b>${esc(r.idea.title)}</b> on ${niceDate(r.on)}${who}.${r.calendar ? " Added to the calendar." : ""} It rests until ${niceDate(r.cooldown)}.`,
         });
         await tg("editMessageReplyMarkup", { chat_id: chat.id, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } });
+      } else if (kind === "u") {
+        // "We didn't go": the date leaves the history and the idea can come up again.
+        await unpick(hid, Number(a));
+        answer = "Removed ✓";
+        await tg("editMessageReplyMarkup", { chat_id: chat.id, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } });
+        await tg("sendMessage", { chat_id: chat.id, text: "🚫 Okay, removed from our dates. The idea can come up again." });
       } else if (kind === "r") {
         await rate(hid, Number(a), Number(b) === 1 ? 1 : -1);
         answer = "Thanks ✓";

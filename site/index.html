@@ -246,8 +246,10 @@ async function pickIdea(id, date) {
     catch (e) { toast(e.message); }
   };
 }
-async function undoPick(hid) {
-  try { await api('unpick', {history_id: hid}); toast('Undone'); render(); } catch (e) { toast(e.message); }
+// Undo a pick, or "we didn't go" after the date: it leaves the history and the idea can come up again.
+async function undoPick(hid, past) {
+  if (past && !confirm("We didn't go on this date? It leaves the history and the idea can come up again.")) return;
+  try { await api('unpick', {history_id: hid}); toast(past ? 'Removed. The idea can come up again.' : 'Undone'); render(); } catch (e) { toast(e.message); }
 }
 
 // ---------- Events ----------
@@ -366,7 +368,7 @@ async function histView() {
   $('#v').innerHTML = `<div class="row"><h2 style="flex:1">Our dates</h2><button class="btn pri" onclick="addPastDate()">+ Add a past date</button></div>` + ((data || []).map(h => `<div class="card"><b>${esc(h.date_ideas?.title)}</b>
     <div class="mute">${nice(h.date_on)}${h.moved_from_tuesday ? ' (moved from Tuesday)' : ''}</div>
     ${histExtra(h)}
-    ${Date.now() - Date.parse(h.picked_at) < 864e5 ? `<button class="btn sm" onclick="undoPick(${h.id})">Undo</button>` : ''}</div>`).join('') || '<p class="mute">No dates yet.</p>');
+    <button class="btn sm" onclick="undoPick(${h.id}, ${h.date_on > today() ? 0 : 1})">${h.date_on > today() ? 'Undo pick' : "We didn't go"}</button></div>`).join('') || '<p class="mute">No dates yet.</p>');
 }
 // After the date: thumbs up / down and a note (the bot also asks on Wednesday morning).
 function histExtra(h) {

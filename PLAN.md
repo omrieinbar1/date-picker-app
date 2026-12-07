@@ -245,3 +245,11 @@ Example: `בוט, שים תזכורות ל2 כל יום בשעות 18 ו-19` = c
 
 - 2026-12-07: the list is one list in the order chores were added (new ones at the end). No more groups by
   due date. A chore shows `📅 today`, `📅 Fri 11/12` or `⚠️ late (...)` on its line.
+
+### Group description (255 characters max) and guide, 2026-12-07
+
+Short, for the Telegram group description:
+
+    🧹 @Chores_nagger_bot: tap ➕ under the list, reply to the list, or start with בוט / бот. Free text, any language. Done: ✅ or «סיימתי 2» / «готово 2». Reminders: «בוט שים תזכורות ל-2 כל יום ב-18 וב-19».
+
+The longer guide is the /help text of the bot (`HELP` in `chores-bot/index.ts`).

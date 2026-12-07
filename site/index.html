@@ -23,6 +23,11 @@ h2{margin:6px 0 12px;font-size:22px}h3{margin:18px 0 8px;font-size:17px;color:va
 button{font:inherit;cursor:pointer}
 .btn{background:#3a2b47;color:var(--text);border:0;border-radius:12px;padding:9px 14px;margin:4px 4px 0 0}
 .btn.pri{background:var(--acc);color:#1a1220;font-weight:600}.btn.sm{padding:5px 10px;font-size:14px}
+.chat{display:flex;flex-direction:column;gap:8px;margin:10px 0}
+.msg{max-width:85%;padding:9px 12px;border-radius:14px;white-space:pre-wrap;word-wrap:break-word;line-height:1.4}
+.msg.u{align-self:flex-end;background:var(--acc);color:#1a1220}.msg.a{align-self:flex-start;background:var(--card);border:1px solid var(--line)}
+.msg small{display:block;opacity:.65;font-size:12px;margin-bottom:2px}
+.chatin{display:flex;gap:6px;position:sticky;bottom:0;background:var(--bg,#1a1220);padding:8px 0}.chatin textarea{flex:1;margin:0;min-height:44px}
 input,select,textarea{font:inherit;color:var(--text);background:#140d19;border:1px solid var(--line);border-radius:10px;padding:9px 10px;width:100%;margin:4px 0 8px}
 textarea{min-height:70px}
 label{display:block;font-size:14px;color:var(--mute)}
@@ -121,10 +126,10 @@ async function login() {
 }
 
 // ---------- layout ----------
-const TABS = () => [['pick', 'Pick'], ['events', 'Events'], ['inbox', 'Inbox' + (S.inboxCount ? ` (${S.inboxCount})` : '')], ['ideas', 'Ideas'], ['hist', 'History'], ['set', 'Settings']];
+const TABS = () => [['pick', 'Pick'], ['events', 'Events'], ['inbox', 'Inbox' + (S.inboxCount ? ` (${S.inboxCount})` : '')], ['ideas', 'Ideas'], ['chat', 'Planner'], ['hist', 'History'], ['set', 'Settings']];
 function render() {
   $('#app').innerHTML = `<nav>${TABS().map(([k, l]) => `<button class="${S.tab === k ? 'on' : ''}" onclick="go('${k}')">${l}</button>`).join('')}</nav><main id="v"><p class="mute">Loading…</p></main>`;
-  const views = {pick: pickView, events: eventsView, inbox: inboxView, ideas: ideasView, hist: histView, set: setView};
+  const views = {pick: pickView, events: eventsView, inbox: inboxView, ideas: ideasView, chat: chatView, hist: histView, set: setView};
   Promise.resolve(views[S.tab]()).catch(e => { $('#v').innerHTML = `<p class="bad">${esc(e.message)}</p>`; });
 }
 const go = t => { S.tab = t; render(); };
@@ -361,6 +366,46 @@ async function scanNow() {
 window.settingsExtra = () => `<div class="card"><b>Weekly web scan</b>
   <p class="mute">Every Sunday 18:00, 3 to 15 new ideas and events go to the Inbox. Last scan: ${S.settings.last_scan ? nice(S.settings.last_scan) : 'never'}.</p>
   <button class="btn" onclick="scanNow()">Scan now</button> <span id="sc_m" class="mute"></span></div>`;
+
+// ---------- Planner (chat) ----------
+// The same talk as /plan in the Telegram group. The planner knows our ideas, dates and notes,
+// can search the web, remember what we want, and add ideas to the inbox.
+async function chatView() {
+  const {data} = await db.from('date_chat').select('role,who,source,text,created_at').eq('household_id', S.hid).order('id', {ascending: false}).limit(40);
+  const msgs = (data || []).reverse();
+  $('#v').innerHTML = `<h2>Planner</h2>
+    <p class="mute">Talk it through: what you feel like, a vague idea to make real, what you love or don't. The same chat as /plan in the Telegram group.</p>
+    <details class="card"><summary><b>What we want</b> (the planner and the weekly scan use this)</summary>
+      <textarea id="c_prefs" rows="6" placeholder="For example: we love small cosy places, no loud bars, budget usually under 200 ₪">${esc(S.settings.prefs || '')}</textarea>
+      <button class="btn sm" onclick="savePrefs()">Save</button></details>
+    <div class="chat" id="c_log">${msgs.map(chatBubble).join('') || '<p class="mute">Say hi 🙂 For example: "We want something cosy this Tuesday, under 150 ₪".</p>'}</div>
+    <div class="chatin"><textarea id="c_in" placeholder="Write to the planner…" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChat()}"></textarea>
+    <button class="btn pri" id="c_go" onclick="sendChat()">Send</button></div>`;
+  $('#c_log').lastElementChild?.scrollIntoView({block: 'end'});
+}
+function chatBubble(m) {
+  const who = m.role === 'user' ? `${esc(m.who || '')}${m.source === 'bot' ? ' · Telegram' : ''}` : '💞 Planner';
+  return `<div class="msg ${m.role === 'user' ? 'u' : 'a'}"><small>${who}</small>${esc(m.text)}</div>`;
+}
+async function sendChat() {
+  const t = $('#c_in').value.trim(); if (!t) return;
+  $('#c_in').value = ''; $('#c_go').disabled = true;
+  const log = $('#c_log'); if (log.querySelector('p.mute')) log.innerHTML = '';
+  log.insertAdjacentHTML('beforeend', chatBubble({role: 'user', who: 'You', text: t}) + '<div class="msg a" id="c_wait"><small>💞 Planner</small>Thinking… (a search can take up to a minute)</div>');
+  $('#c_wait').scrollIntoView({block: 'end'});
+  try {
+    const r = await api('chat', {text: t});
+    $('#c_wait').outerHTML = chatBubble({role: 'assistant', text: r.reply + (r.actions?.length ? `\n\n✓ ${r.actions.join(', ')}` : '')});
+    if (r.actions?.length) { S.settings = (await db.from('date_settings').select('*').eq('household_id', S.hid).single()).data; S.last = null; await countInbox(); }
+  } catch (e) { $('#c_wait').outerHTML = `<div class="msg a"><small>💞 Planner</small>Error: ${esc(e.message)}</div>`; }
+  $('#c_go').disabled = false; log.lastElementChild?.scrollIntoView({block: 'end'});
+}
+async function savePrefs() {
+  const prefs = $('#c_prefs').value.trim();
+  const {error} = await db.from('date_settings').update({prefs}).eq('household_id', S.hid);
+  if (error) return toast(error.message);
+  S.settings.prefs = prefs; toast('Saved ✓');
+}
 
 // ---------- History ----------
 async function histView() {

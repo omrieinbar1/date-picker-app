@@ -273,3 +273,15 @@ and a way to correct it.
 - 2026-12-07: on the list, the due hour (⏰) shows only on the due day, and is hidden when a reminder (🔔) has the same hour.
 
 - 2026-12-07: the translation question is shorter: `❓ “original” → English` / `Translation OK? Tap 👍.` / `Wrong? Reply to this message with the right words.`
+## Feature: talk with the date planner (2026-12-07)
+**Why:** Omri: "talk to the date planner bot and guide it on what we want", and "confer with him and help us elaborate on our ideas".
+**What:**
+- New `_shared/planner.ts` (`chatTurn`): Claude Sonnet with web search. It gets our saved guidance, the last 12 dates (thumbs and notes), and all active and inbox ideas, plus the last 16 chat messages. Tools:
+  - `save_prefs`: keeps "what we want" up to date (merged text).
+  - `add_idea`: adds a new idea with real places to the inbox (source `chat`). Only when asked or after a yes.
+  - `update_idea_plan`: changes an idea's plan, places and total after we agree.
+- Telegram: `/plan <text>` starts a talk, and a reply to any bot message continues it. `/prefs` shows what the planner knows. The webhook answers Telegram at once and the planner works in the background (`EdgeRuntime.waitUntil`), because a web search can take a minute. Bot id comes from the token, so replies are recognised without an extra call.
+- App: new "Planner" tab with the same conversation (one chat for app and bot) and an editable "What we want" box.
+- Guidance is also used by the weekly scan and the place finder.
+- Database (migration `005_date_chat.sql`): `date_settings.prefs`, new table `date_chat` (RLS: household members), `date_ideas.source` may be `chat`.
+- Cost guard: at most 60 planner answers a day. Estimate: about 0.1 to 0.2 ₪ a message, up to about 0.5 ₪ when it searches the web.

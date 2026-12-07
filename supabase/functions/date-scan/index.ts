@@ -35,7 +35,7 @@ For the places and activities (the non-event third): also read date idea pages, 
 Reddit threads like r/TelAviv and r/Israel, couples blogs). Take the good ideas you find there and fit them to
 REAL places open on weekday evenings near the couple's home (close by first, up to about 1 hour away). Every idea must name its real places (see places below).
 
-Do NOT return any of these (we already have them): ${known.slice(0, 250).join("; ") || "none"}.
+${st.prefs ? `What the couple wants (their own guidance, follow it):\n${st.prefs}\n\n` : ""}Do NOT return any of these (we already have them): ${known.slice(0, 250).join("; ") || "none"}.
 ${extra}
 Scores, each a whole number 1..5:
 - place: 1 indoors .. 5 outdoors

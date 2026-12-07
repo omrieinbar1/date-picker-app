@@ -17,14 +17,14 @@ export function budgetScore(total: number): number {
   return 5;
 }
 
-function prompt(home: string, ideas: any[]) {
+function prompt(home: string, ideas: any[], prefs?: string | null) {
   const list = ideas.map((i) => JSON.stringify({
     id: i.id, title: i.title, description: i.description, address: i.address ?? "at home", type: i.type_tag,
   })).join("\n");
   return `A couple who live at ${home} (Israel) go on a weekday evening date (from about 18:30).
 For each date idea below, use the web_search tool (you have about ${SEARCHES} searches per idea; search in Hebrew and English, for example "best desserts Tel Aviv" or "קינוחים מומלצים תל אביב") and make it
 concrete with REAL places that are open on weekday evenings. Do not answer from memory.
-
+${prefs ? `What the couple wants (follow it):\n${prefs}\n` : ""}
 Ideas:
 ${list}
 
@@ -47,8 +47,8 @@ When done, answer with ONLY this, no other text:
 
 // Finds places for the given ideas and saves them. Returns ids done.
 export async function findPlaces(hid: string, ideas: any[]) {
-  const { data: st } = await sb.from("date_settings").select("home_address").eq("household_id", hid).single();
-  const r = await askWeb(prompt(st?.home_address ?? "Ramat Gan", ideas), SEARCHES * ideas.length, MODEL_RESEARCH, { basic: true, budgetMs: 115_000, maxTokens: 4000 });
+  const { data: st } = await sb.from("date_settings").select("home_address,prefs").eq("household_id", hid).single();
+  const r = await askWeb(prompt(st?.home_address ?? "Ramat Gan", ideas, st?.prefs), SEARCHES * ideas.length, MODEL_RESEARCH, { basic: true, budgetMs: 115_000, maxTokens: 4000 });
   // No search, no trust: do not save guessed places.
   if (!r.searches) throw new Error(`web search did not run${r.errors.length ? ` (${[...new Set(r.errors)].join(", ")})` : ""}`);
   const out = parseTagged(r.text, "details");

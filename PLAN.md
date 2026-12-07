@@ -253,3 +253,19 @@ Short, for the Telegram group description:
     🧹 @Chores_nagger_bot: tap ➕ under the list, reply to the list, or start with בוט / бот. Free text, any language. Done: ✅ or «סיימתי 2» / «готово 2». Reminders: «בוט שים תזכורות ל-2 כל יום ב-18 וב-19».
 
 The longer guide is the /help text of the bot (`HELP` in `chores-bot/index.ts`).
+
+## Chores bot: English titles (2026-12-07)
+
+Omri wants the list in English to avoid the right-to-left mess, with a question when the bot is unsure
+and a way to correct it.
+
+- Haiku translates every new chore to short English (`title`) and keeps the words as written
+  (`title_orig`, new column). It also says `unsure` when it is not confident.
+- Unsure: the chore is added with ❓ (`title_ok = false`) and the bot posts a question under the list:
+  "I wrote X for Y. Right?" with a 👍 button. Reply to the question with the right words (any language,
+  translated again) to fix it. The question stays until someone answers, then it is deleted.
+- Fix any chore later: `בוט תקן את 2 ל-wash the dishes` (edit action, title is translated to English).
+- Haiku also sees `title_orig`, so "סיימתי לשטוף כלים" still finds "wash dishes".
+- Old chores keep their old titles (no translation of existing rows).
+- Migration `chores_003_translate.sql`: `title_orig`, `title_ok`, `ask_msg_id` on `chores`.
+- Deploy order: SQL first, then redeploy `chores-bot` (the new code reads the new columns).

@@ -15,7 +15,8 @@ const MAX_BUTTONS = 40;
 
 const HELP = `🧹 <b>Chores bot</b>
 
-Talk to me in any language. 3 ways:
+Talk to me in any language. I write the chores in English, so the list stays easy to read. If I am not sure, I ask. Fix any chore: בוט תקן את 2 ל-wash the dishes
+3 ways:
 • Tap <b>➕ Add chore</b> under the list and write.
 • Reply to the list message.
 • Start with "בוט" / "бот" / "bot", or tag me.
@@ -147,7 +148,7 @@ function chorLine(n: number, c: any, today: string): string {
   if (r) bits.push(r);
   const rm = remindText(c);
   if (rm) bits.push(rm);
-  return `${n}. ${esc(c.title)}${bits.length ? `  <i>${bits.join(" · ")}</i>` : ""}`;
+  return `${n}. ${esc(c.title)}${c.title_ok === false ? " ❓" : ""}${bits.length ? `  <i>${bits.join(" · ")}</i>` : ""}`;
 }
 
 async function boardContent(hid: string, header?: string) {
@@ -244,19 +245,19 @@ async function undoDone(hid: string, id: number) {
 const SYSTEM = `You read messages to a family chores bot in a Telegram group. Messages are in Hebrew, Russian or English, often short and with typos.
 Reply with ONE JSON object only, no other text:
 {"action":"add"|"done"|"delete"|"edit"|"remind"|"settings"|"list"|"help"|"unknown",
- "chores":[{"title":string,"assignee":string|null,"due_on":"YYYY-MM-DD"|null,"due_time":"HH:MM"|null,"repeat_every":number|null,"repeat_unit":"day"|"week"|"month"|null}],
+ "chores":[{"title":string,"title_orig":string,"unsure":boolean,"assignee":string|null,"due_on":"YYYY-MM-DD"|null,"due_time":"HH:MM"|null,"repeat_every":number|null,"repeat_unit":"day"|"week"|"month"|null}],
  "nums":[number],
  "changes":{"title":string|null,"assignee":string|null,"due_on":"YYYY-MM-DD"|null,"due_time":"HH:MM"|null,"repeat_every":number|null,"repeat_unit":"day"|"week"|"month"|null,"clear_due":boolean,"clear_assignee":boolean,"clear_repeat":boolean},
  "reminders":{"times":["HH:MM"],"days":"every"|[number],"clear":boolean},
  "nag_time":"HH:MM"|"off"|null,
  "follow":"always"|"change"|null}
 Rules:
-- add: one item per chore (a message can hold several). title = the chore itself, short, in the SAME language and words the user wrote. Leave out dates, times, names and words like "add", "תוסיף", "добавь", "בוט", "бот".
+- add: one item per chore (a message can hold several). title = the chore itself, short, ALWAYS in plain English (translate it from Hebrew or Russian; if it is already English keep it). title_orig = the chore in the words the user wrote. unsure = true only if you are not confident of the English translation (slang, a name of a thing you do not know, two possible meanings). Leave out dates, times, names and words like "add", "תוסיף", "добавь", "בוט", "бот".
 - assignee: the person who must do it. Use a name from "people" when it means the same person (Omri = עומרי = Омри). "me" / "אני" / "я" / "my" = sender. Unknown names: keep as written. Nobody named = null.
 - due_on: "today/היום/сегодня" = today, "tomorrow/מחר/завтра" = today+1. A weekday name ("עד שישי", "в пятницу") = the next such day (today if today is that day). "this week/השבוע" = the coming Saturday. No date = null.
 - repeat: "every day/כל יום/каждый день" = 1 day; "every week/כל שבוע/каждую неделю" = 1 week; "every Tuesday" = 1 week and due_on the next Tuesday; "every 2 weeks" = 2 week; "every month/כל חודש" = 1 month. A repeating chore with no date gets due_on today.
-- done / delete / edit: "nums" are the chore numbers on the list ("סיימתי 3", "готово 2", "done 1 and 4"). If no number, match by the title words against "open" and give its num. done = finished ("עשיתי", "סיימתי", "готово", "сделал"). delete = remove, cancel, not needed ("תמחק", "удали", "בטל").
-- edit: one num, and only the fields that change. Others null, clear_* false.
+- done / delete / edit: "nums" are the chore numbers on the list ("סיימתי 3", "готово 2", "done 1 and 4"). If no number, match by the title words against "open" (title is English, title_orig is the original wording) and give its num. done = finished ("עשיתי", "סיימתי", "готово", "сделал"). delete = remove, cancel, not needed ("תמחק", "удали", "בטל").
+- edit: one num, and only the fields that change. Others null, clear_* false. A new title (a correction like "בוט תקן את 2 ל-wash the dishes" or "assign" / rename) is ALWAYS English: translate it. Assigning ("assign 2 to me", "תן את 2 לעומרי") = changes.assignee.
 - remind: reminders on ONE chore ("nums" has its number). times = the hours to remind ("שים תזכורות ל2 כל יום בשעות 18 ו-19" = chore 2, times ["18:00","19:00"], days "every"; "напоминай про 3 в 8, 14 и 20" = ["08:00","14:00","20:00"]). days: "every" for every day / not said; or an array of weekdays, 0 = Sunday ... 6 = Saturday ("ביום ראשון ורביעי" = [0,3]; "по вторникам и пятницам" = [2,5]). New reminders REPLACE the old ones of that chore. clear = true for "remove the reminders / בטל תזכורות / убери напоминания" (then times is []).
 - settings: morning reminder time ("תזכיר כל בוקר ב-7:30" = "07:30"; "no morning reminder / בלי תזכורת בוקר / не напоминай утром" = "off"). follow "always" = keep the list always at the bottom after every message; "change" = only when chores change.
 - list = show the list. help = how to use the bot. Anything else (chat, a question, not about chores) = unknown.
@@ -280,6 +281,24 @@ async function parse(text: string, ctx: object): Promise<any | null> {
   try { return a >= 0 && b > a ? JSON.parse(raw.slice(a, b + 1)) : null; } catch { return null; }
 }
 
+// A correction written in any language -> English title (+ the original words).
+async function translate(text: string): Promise<{ title: string; orig: string } | null> {
+  if (!AI_KEY) return null;
+  try {
+    const r = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST", signal: AbortSignal.timeout(30_000),
+      headers: { "content-type": "application/json", "x-api-key": AI_KEY, "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({ model: MODEL, max_tokens: 200,
+        system: 'Translate this household chore into short plain English (keep it if it is already English). Reply with ONE JSON object only: {"title":string,"orig":string}. orig = the text as written.',
+        messages: [{ role: "user", content: text }] }),
+    });
+    const j = await r.json();
+    const raw = (j.content ?? []).map((c: any) => c.text ?? "").join("");
+    const o = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
+    return o?.title ? { title: String(o.title).slice(0, 200), orig: String(o.orig ?? text).slice(0, 200) } : null;
+  } catch (e) { console.error("translate failed", e); return null; }
+}
+
 const isDate = (s: unknown) => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
 const isHM = (s: unknown) => typeof s === "string" && /^\d{1,2}:\d{2}$/.test(s);
 const UNITS = ["day", "week", "month"];
@@ -288,6 +307,8 @@ function cleanChore(c: any) {
   const rep = UNITS.includes(c?.repeat_unit) && every >= 1 && every <= 365;
   return {
     title: String(c?.title ?? "").trim().slice(0, 200),
+    title_orig: c?.title_orig ? String(c.title_orig).trim().slice(0, 200) : null,
+    title_ok: c?.unsure === true ? false : true,
     assignee: c?.assignee ? String(c.assignee).trim().slice(0, 40) : null,
     due_on: isDate(c?.due_on) ? c.due_on : (rep ? ilToday() : null),
     due_time: isHM(c?.due_time) ? c.due_time : null,
@@ -306,7 +327,7 @@ async function handleText(hid: string, text: string, from: any): Promise<string 
   const ctx = {
     today, weekday: DAY_LONG[new Date(today + "T12:00:00Z").getUTCDay()], now: ilHM(), sender: by,
     people: (people ?? []).map((p: any) => p.name),
-    open: ordered.map((c, i) => ({ num: i + 1, title: c.title, assignee: c.assignee, due_on: c.due_on, repeat: repeatText(c) || null })),
+    open: ordered.map((c, i) => ({ num: i + 1, title: c.title, title_orig: c.title_orig ?? null, assignee: c.assignee, due_on: c.due_on, repeat: repeatText(c) || null })),
     settings: { morning_reminder: st.nag_time ? String(st.nag_time).slice(0, 5) : "off" },
   };
   const p = await parse(text, ctx);
@@ -318,11 +339,21 @@ async function handleText(hid: string, text: string, from: any): Promise<string 
       const rows = (p.chores ?? []).map(cleanChore).filter((c: any) => c.title);
       if (!rows.length) return null;
       const now = ilHM();
-      await sb.from("chores").insert(rows.map((c: any) => ({
+      const { data: made } = await sb.from("chores").insert(rows.map((c: any) => ({
         ...c, household_id: hid, created_by: by,
         // A due time that already passed today gets no ping.
         pinged_at: c.due_on === today && c.due_time && c.due_time.padStart(5, "0") <= now ? new Date().toISOString() : null,
-      })));
+      }))).select("id,title,title_orig,title_ok");
+      // Not sure about the English? Ask. The question stays until someone answers it.
+      for (const m of (made ?? []).filter((x: any) => x.title_ok === false)) {
+        const st2 = await settings(hid);
+        const q = await tg("sendMessage", {
+          chat_id: st2.tg_chat_id, parse_mode: "HTML",
+          text: `❓ I wrote <b>${esc(m.title)}</b>${m.title_orig ? ` for “${esc(m.title_orig)}”` : ""}. Is that right?\nTap 👍, or <b>reply to this message</b> with the right words (any language).`,
+          reply_markup: { inline_keyboard: [[{ text: "👍 Right", callback_data: `t:${m.id}` }]] },
+        });
+        if (q.ok) await sb.from("chores").update({ ask_msg_id: q.result.message_id }).eq("id", m.id);
+      }
       return `➕ ${by} added: ${rows.map((c: any) => c.title).join(", ")}`;
     }
     case "done": {
@@ -344,7 +375,7 @@ async function handleText(hid: string, text: string, from: any): Promise<string 
       const ch = p.changes ?? {};
       if (!c) return null;
       const up: any = {};
-      if (ch.title) up.title = String(ch.title).slice(0, 200);
+      if (ch.title) { up.title = String(ch.title).slice(0, 200); up.title_ok = true; up.ask_msg_id = null; }
       if (ch.assignee) up.assignee = String(ch.assignee).slice(0, 40);
       if (ch.clear_assignee) up.assignee = null;
       if (isDate(ch.due_on)) { up.due_on = ch.due_on; up.pinged_at = null; }
@@ -454,6 +485,11 @@ async function onUpdate(hid: string, up: any) {
       await saveSettings(hid, { last_action: line ?? st.last_action, last_done_id: null });
       answer = line ? "Undone" : "Nothing to undo";
       await refreshInPlace(hid);
+    } else if (kind === "t") {
+      await sb.from("chores").update({ title_ok: true, ask_msg_id: null }).eq("id", Number(a)).eq("household_id", hid);
+      await tg("deleteMessage", { chat_id: chat.id, message_id: q.message?.message_id });
+      answer = "Saved ✓";
+      await refreshInPlace(hid);
     } else if (kind === "a") {
       const ask = await tg("sendMessage", {
         chat_id: chat.id, text: `✍️ ${esc(by)}, write the chore (any language). Example: לשטוף רצפה עד שישי, עומרי`,
@@ -480,6 +516,27 @@ async function onUpdate(hid: string, up: any) {
       return;
     }
     if (cmd === "/list") { await addJunk(hid, msg.message_id); await repost(hid); return; }
+  }
+
+  // A reply to a "is that translation right?" question = the correction.
+  const rid = msg.reply_to_message?.message_id;
+  if (rid && text.trim() && !cmd) {
+    const { data: qc } = await sb.from("chores").select("*").eq("household_id", hid).eq("ask_msg_id", rid).eq("status", "open").maybeSingle();
+    if (qc) {
+      const by = await person(hid, msg.from);
+      const t = await translate(text.trim());
+      if (!t) {
+        const r = await tg("sendMessage", { chat_id: chat.id, reply_parameters: { message_id: msg.message_id }, text: "🤔 I could not read that. Try again." });
+        await addJunk(hid, r.result?.message_id);
+        return;
+      }
+      await sb.from("chores").update({ title: t.title, title_orig: t.orig, title_ok: true, ask_msg_id: null }).eq("id", qc.id);
+      await saveSettings(hid, { last_action: `✏️ ${by} fixed: ${t.title}` });
+      await tg("deleteMessage", { chat_id: chat.id, message_id: rid });
+      await tg("deleteMessage", { chat_id: chat.id, message_id: msg.message_id });
+      await repost(hid);
+      return;
+    }
   }
 
   const ask = forBot(msg, bot, st.junk_ids ?? []);

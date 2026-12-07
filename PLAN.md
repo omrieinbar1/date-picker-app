@@ -269,3 +269,5 @@ and a way to correct it.
 - Old chores keep their old titles (no translation of existing rows).
 - Migration `chores_003_translate.sql`: `title_orig`, `title_ok`, `ask_msg_id` on `chores`.
 - Deploy order: SQL first, then redeploy `chores-bot` (the new code reads the new columns).
+
+- 2026-12-07: on the list, the due hour (⏰) shows only on the due day, and is hidden when a reminder (🔔) has the same hour.

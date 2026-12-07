@@ -7,8 +7,14 @@
 import { addDays, CORS, household, ilClock, ilToday, internalKey, json, niceDate, sb } from "../_shared/common.ts";
 import { pick, rate, suggest, unpick } from "../_shared/match.ts";
 import { addEvent, removeEvent } from "../_shared/calendar.ts";
+import { chatTurn } from "../_shared/planner.ts";
 
-const TG = `https://api.telegram.org/bot${(Deno.env.get("DATE_BOT_TOKEN") ?? "").trim()}`;
+// Supabase runtime: lets work go on after the webhook has answered Telegram.
+declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
+
+const TOKEN = (Deno.env.get("DATE_BOT_TOKEN") ?? "").trim();
+const TG = `https://api.telegram.org/bot${TOKEN}`;
+const BOT_ID = Number(TOKEN.split(":")[0]);   // the bot's own user id is the first part of its token
 const BUDGET = ["", "free", "under 100 ₪", "100-250 ₪", "250-400 ₪", "400+ ₪"];
 const LENGTH = ["", "1-2 h", "2 h", "3 h", "3-4 h", "4-5 h"];
 const HELP = `💞 Date bot
@@ -18,6 +24,9 @@ On Wednesday morning I ask how the date was.
 
 /date – ideas for the next date now
 /events – upcoming concerts and shows
+/plan – talk with me: "/plan we want something cosy and cheap this week"
+   Then just reply to my messages to keep talking.
+/prefs – what I know you like
 /help – this message
 
 The app has the sliders, the inbox and the full list.`;
@@ -137,6 +146,8 @@ async function setup(hid: string) {
   await tg("setMyCommands", { commands: [
     { command: "date", description: "Ideas for the next date" },
     { command: "events", description: "Upcoming concerts and shows" },
+    { command: "plan", description: "Talk with the date planner" },
+    { command: "prefs", description: "What the planner knows you like" },
     { command: "help", description: "How the date bot works" },
   ] });
   return { chat, webhook: hook.ok };
@@ -200,6 +211,37 @@ async function onUpdate(hid: string, up: any) {
 
   const text: string = up.message?.text ?? "";
   const cmd = text.split(/[\s@]/)[0].toLowerCase();
+  // Talk with the planner: /plan <text>, or a reply to one of the bot's messages.
+  const replyToBot = up.message?.reply_to_message?.from?.id === BOT_ID;
+  if (cmd === "/plan" || (replyToBot && text && !text.startsWith("/"))) {
+    const ask = cmd === "/plan" ? text.replace(/^\/plan(@\w+)?/i, "").trim() : text;
+    if (!ask) {
+      await tg("sendMessage", { chat_id: chat.id, text: 'Tell me what you have in mind, like:\n/plan something cosy and cheap this Tuesday\n/plan help us plan the dessert crawl\n/plan we don\'t like loud bars\nThen reply to my messages to keep talking.' });
+      return;
+    }
+    await tg("sendChatAction", { chat_id: chat.id, action: "typing" });
+    const work = (async () => {
+      try {
+        const r = await chatTurn(hid, ask, up.message?.from?.first_name ?? null, "bot");
+        const extra = r.actions.length ? `\n\n✓ ${r.actions.join(", ")}` : "";
+        await tg("sendMessage", {
+          chat_id: chat.id, text: r.reply + extra, link_preview_options: { is_disabled: true },
+          reply_parameters: { message_id: up.message.message_id, allow_sending_without_reply: true },
+        });
+      } catch (e) {
+        console.error("plan", e);
+        await tg("sendMessage", { chat_id: chat.id, text: `Sorry, something went wrong: ${String((e as Error).message).slice(0, 150)}` });
+      }
+    })();
+    // Answer Telegram now; the planner can take up to a minute (web search).
+    if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(work); else await work;
+    return;
+  }
+  if (cmd === "/prefs") {
+    const { data: st } = await sb.from("date_settings").select("prefs").eq("household_id", hid).single();
+    await tg("sendMessage", { chat_id: chat.id, text: st?.prefs ? `💭 What I know you want:\n${st.prefs}\n\nTo change it: /plan and tell me.` : "I don't know yet what you like. Tell me: /plan we love ... and we don't like ..." });
+    return;
+  }
   if (cmd === "/date") await ideasMessage(hid, chat.id);
   else if (cmd === "/events") await eventsMessage(hid, chat.id);
   else if (cmd === "/help" || cmd === "/start") await helpMessage(hid, chat.id);

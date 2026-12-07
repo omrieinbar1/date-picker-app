@@ -4,6 +4,7 @@
 import { caller, computeTravel, CORS, internalKey, json, locate, sb } from "../_shared/common.ts";
 import { addPast, pick, rate, suggest, unpick } from "../_shared/match.ts";
 import { findPlacesNext } from "../_shared/details.ts";
+import { chatTurn } from "../_shared/planner.ts";
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
@@ -83,6 +84,17 @@ Deno.serve(async (req) => {
           try { if (st) await computeTravel(i, st.home_address, String(st.date_start).slice(0, 5)); } catch (e) { console.error("travel", e); }
         }
         return json({ ok: true, ...r });
+      }
+
+      // Talk with the date planner (the same conversation as /plan in the Telegram group).
+      case "chat": {
+        let name: string | null = "app";
+        if (user) {
+          const { data: u } = await sb.auth.admin.getUserById(user);
+          const m = u?.user?.user_metadata ?? {};
+          name = String(m.first_name ?? m.name ?? m.full_name ?? u?.user?.email?.split("@")[0] ?? "app").split(" ")[0];
+        }
+        return json({ ok: true, ...(await chatTurn(hid, String(body.text ?? ""), name, "app")) });
       }
 
       // "Scan now" button: runs the weekly web scan right away.

@@ -200,7 +200,7 @@ Supabase project, but it is its own bot (`CHORES_BOT_TOKEN`), its own function a
 **Cost**: Haiku about 1 cent per 10 messages to the bot. Edge Function calls (about 3,000 a month
 for the tick) are inside the free plan.
 
-**Live status**: code written, not deployed yet.
+**Live status**: live since 2026-12-07 (bot @Chores_nagger_bot, SQL run by Omri, function deployed with the connector).
 ## Feature: real places, prices and Google Maps for each idea (2026-11-29)
 **Why:** Omri: the ideas were vague (for example "3 dessert spots" with no names, and "under 100 ₪" looked too cheap for 3 fancy Tel Aviv desserts). He wants to know where, what to search in Google Maps, and real prices.
 **What:**
@@ -224,6 +224,55 @@ for the tick) are inside the free plan.
 - Bot: the Wednesday "how was it?" message has a third button "🚫 We didn't go".
 - No database change. The date is marked `undone` and leaves the history.
 
+## Chores bot: reminders on a chore (2026-12-07)
+
+Omri asked for reminders on single chores, several times a day and on several days.
+Example: `בוט, שים תזכורות ל2 כל יום בשעות 18 ו-19` = chore 2, every day, at 18:00 and 19:00.
+
+- New table `chores_reminders` (one row per time of day; `days` = weekdays 0 to 6, null = every day;
+  `last_sent` makes each row fire once a day). Cascade delete with the chore.
+- Haiku has a new action `remind`. New reminders replace the old ones of that chore.
+  "בטל תזכורות" / "убери напоминания" removes them.
+- Every 15 min tick: a reminder fires from its time up to 2 hours after (so a missed tick still sends it),
+  only while the chore is open. Tapping ✅ stops it. A time that already passed today is skipped for today.
+- Morning list, due-time pings and reminders of one tick go out as ONE new list message with a header
+  line per item (before, two posts in one tick would have deleted each other).
+- The list shows `🔔 18:00, 19:00` on the chore line (weekdays too when not every day).
+- A repeating chore passes its reminders on to the next round.
+
+**Files**: `supabase/migrations/chores_002_reminders.sql`, `supabase/functions/chores-bot/index.ts`.
+**Deploy**: run the SQL (Omri pastes it), then redeploy `chores-bot`.
+
+- 2026-12-07: the list is one list in the order chores were added (new ones at the end). No more groups by
+  due date. A chore shows `📅 today`, `📅 Fri 11/12` or `⚠️ late (...)` on its line.
+
+### Group description (255 characters max) and guide, 2026-12-07
+
+Short, for the Telegram group description:
+
+    🧹 @Chores_nagger_bot: tap ➕ under the list, reply to the list, or start with בוט / бот. Free text, any language. Done: ✅ or «סיימתי 2» / «готово 2». Reminders: «בוט שים תזכורות ל-2 כל יום ב-18 וב-19».
+
+The longer guide is the /help text of the bot (`HELP` in `chores-bot/index.ts`).
+
+## Chores bot: English titles (2026-12-07)
+
+Omri wants the list in English to avoid the right-to-left mess, with a question when the bot is unsure
+and a way to correct it.
+
+- Haiku translates every new chore to short English (`title`) and keeps the words as written
+  (`title_orig`, new column). It also says `unsure` when it is not confident.
+- Unsure: the chore is added with ❓ (`title_ok = false`) and the bot posts a question under the list:
+  "I wrote X for Y. Right?" with a 👍 button. Reply to the question with the right words (any language,
+  translated again) to fix it. The question stays until someone answers, then it is deleted.
+- Fix any chore later: `בוט תקן את 2 ל-wash the dishes` (edit action, title is translated to English).
+- Haiku also sees `title_orig`, so "סיימתי לשטוף כלים" still finds "wash dishes".
+- Old chores keep their old titles (no translation of existing rows).
+- Migration `chores_003_translate.sql`: `title_orig`, `title_ok`, `ask_msg_id` on `chores`.
+- Deploy order: SQL first, then redeploy `chores-bot` (the new code reads the new columns).
+
+- 2026-12-07: on the list, the due hour (⏰) shows only on the due day, and is hidden when a reminder (🔔) has the same hour.
+
+- 2026-12-07: the translation question is shorter: `❓ “original” → English` / `Translation OK? Tap 👍.` / `Wrong? Reply to this message with the right words.`
 ## Feature: talk with the date planner (2026-12-07)
 **Why:** Omri: "talk to the date planner bot and guide it on what we want", and "confer with him and help us elaborate on our ideas".
 **What:**

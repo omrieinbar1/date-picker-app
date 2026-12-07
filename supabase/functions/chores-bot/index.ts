@@ -351,8 +351,8 @@ async function handleText(hid: string, text: string, from: any): Promise<string 
         const st2 = await settings(hid);
         const q = await tg("sendMessage", {
           chat_id: st2.tg_chat_id, parse_mode: "HTML",
-          text: `❓ I wrote <b>${esc(m.title)}</b>${m.title_orig ? ` for “${esc(m.title_orig)}”` : ""}. Is that right?\nTap 👍, or <b>reply to this message</b> with the right words (any language).`,
-          reply_markup: { inline_keyboard: [[{ text: "👍 Right", callback_data: `t:${m.id}` }]] },
+          text: `❓ ${m.title_orig ? `“${esc(m.title_orig)}” → ` : ""}<b>${esc(m.title)}</b>\nTranslation OK? Tap 👍.\nWrong? <b>Reply to this message</b> with the right words.`,
+          reply_markup: { inline_keyboard: [[{ text: "👍 OK", callback_data: `t:${m.id}` }]] },
         });
         if (q.ok) await sb.from("chores").update({ ask_msg_id: q.result.message_id }).eq("id", m.id);
       }

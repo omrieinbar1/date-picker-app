@@ -271,3 +271,5 @@ and a way to correct it.
 - Deploy order: SQL first, then redeploy `chores-bot` (the new code reads the new columns).
 
 - 2026-12-07: on the list, the due hour (⏰) shows only on the due day, and is hidden when a reminder (🔔) has the same hour.
+
+- 2026-12-07: the translation question is shorter: `❓ “original” → English` / `Translation OK? Tap 👍.` / `Wrong? Reply to this message with the right words.`

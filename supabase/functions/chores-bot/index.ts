@@ -25,6 +25,7 @@ Examples:
 • вынести мусор каждый вторник
 • סיימתי 3   /   готово 2
 • תמחק את 4
+• שים תזכורות ל-2 כל יום בשעות 18 ו-19
 • תזכיר כל בוקר ב-7:30   /   no morning reminder
 
 Tap ✅ on the list when a chore is done.
@@ -114,7 +115,23 @@ async function addJunk(hid: string, ...ids: (number | undefined)[]) {
 async function openChores(hid: string) {
   const { data } = await sb.from("chores").select("*").eq("household_id", hid).eq("status", "open")
     .order("due_on", { ascending: true, nullsFirst: false }).order("due_time", { ascending: true, nullsFirst: false }).order("id");
-  return data ?? [];
+  const list: any[] = data ?? [];
+  if (list.length) {
+    const { data: rem } = await sb.from("chores_reminders").select("*").eq("household_id", hid).in("chore_id", list.map((c) => c.id));
+    for (const c of list) c.reminders = (rem ?? []).filter((r: any) => r.chore_id === c.id);
+  }
+  return list;
+}
+
+const DAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+// "🔔 18:00, 19:00" (+ the weekdays when not every day).
+function remindText(c: any): string {
+  const rs: any[] = c.reminders ?? [];
+  if (!rs.length) return "";
+  const times = [...new Set(rs.map((r) => String(r.at).slice(0, 5)))].sort();
+  const days = [...new Set(rs.flatMap((r) => r.days ?? []))].sort((a: any, b: any) => a - b);
+  const every = rs.some((r) => !r.days);
+  return `🔔 ${times.join(", ")}${every || !days.length ? "" : " " + days.map((d: any) => DAY_SHORT[d]).join("/")}`;
 }
 
 // ---------- the list message ----------
@@ -126,6 +143,8 @@ function chorLine(n: number, c: any, today: string): string {
   if (c.due_time) bits.push(`⏰ ${String(c.due_time).slice(0, 5)}`);
   const r = repeatText(c);
   if (r) bits.push(r);
+  const rm = remindText(c);
+  if (rm) bits.push(rm);
   return `${n}. ${esc(c.title)}${bits.length ? `  <i>${bits.join(" · ")}</i>` : ""}`;
 }
 
@@ -207,10 +226,16 @@ async function markDone(hid: string, c: any, by: string) {
   let extra = "";
   if (c.repeat_every && c.repeat_unit) {
     const due = nextDue(c);
-    await sb.from("chores").insert({
+    const { data: made } = await sb.from("chores").insert({
       household_id: hid, title: c.title, assignee: c.assignee, due_on: due, due_time: c.due_time,
       repeat_every: c.repeat_every, repeat_unit: c.repeat_unit, created_by: `repeat:${c.id}`,
-    });
+    }).select("id").single();
+    // The reminders move to the next round of the chore.
+    if (made && (c.reminders ?? []).length) {
+      await sb.from("chores_reminders").insert(c.reminders.map((r: any) => ({
+        household_id: hid, chore_id: made.id, at: r.at, days: r.days, last_sent: null,
+      })));
+    }
     extra = ` (next: ${niceDate(due)})`;
   }
   return `✅ ${by}: ${c.title}${extra}`;
@@ -228,10 +253,11 @@ async function undoDone(hid: string, id: number) {
 
 const SYSTEM = `You read messages to a family chores bot in a Telegram group. Messages are in Hebrew, Russian or English, often short and with typos.
 Reply with ONE JSON object only, no other text:
-{"action":"add"|"done"|"delete"|"edit"|"settings"|"list"|"help"|"unknown",
+{"action":"add"|"done"|"delete"|"edit"|"remind"|"settings"|"list"|"help"|"unknown",
  "chores":[{"title":string,"assignee":string|null,"due_on":"YYYY-MM-DD"|null,"due_time":"HH:MM"|null,"repeat_every":number|null,"repeat_unit":"day"|"week"|"month"|null}],
  "nums":[number],
  "changes":{"title":string|null,"assignee":string|null,"due_on":"YYYY-MM-DD"|null,"due_time":"HH:MM"|null,"repeat_every":number|null,"repeat_unit":"day"|"week"|"month"|null,"clear_due":boolean,"clear_assignee":boolean,"clear_repeat":boolean},
+ "reminders":{"times":["HH:MM"],"days":"every"|[number],"clear":boolean},
  "nag_time":"HH:MM"|"off"|null,
  "follow":"always"|"change"|null}
 Rules:
@@ -241,6 +267,7 @@ Rules:
 - repeat: "every day/כל יום/каждый день" = 1 day; "every week/כל שבוע/каждую неделю" = 1 week; "every Tuesday" = 1 week and due_on the next Tuesday; "every 2 weeks" = 2 week; "every month/כל חודש" = 1 month. A repeating chore with no date gets due_on today.
 - done / delete / edit: "nums" are the chore numbers on the list ("סיימתי 3", "готово 2", "done 1 and 4"). If no number, match by the title words against "open" and give its num. done = finished ("עשיתי", "סיימתי", "готово", "сделал"). delete = remove, cancel, not needed ("תמחק", "удали", "בטל").
 - edit: one num, and only the fields that change. Others null, clear_* false.
+- remind: reminders on ONE chore ("nums" has its number). times = the hours to remind ("שים תזכורות ל2 כל יום בשעות 18 ו-19" = chore 2, times ["18:00","19:00"], days "every"; "напоминай про 3 в 8, 14 и 20" = ["08:00","14:00","20:00"]). days: "every" for every day / not said; or an array of weekdays, 0 = Sunday ... 6 = Saturday ("ביום ראשון ורביעי" = [0,3]; "по вторникам и пятницам" = [2,5]). New reminders REPLACE the old ones of that chore. clear = true for "remove the reminders / בטל תזכורות / убери напоминания" (then times is []).
 - settings: morning reminder time ("תזכיר כל בוקר ב-7:30" = "07:30"; "no morning reminder / בלי תזכורת בוקר / не напоминай утром" = "off"). follow "always" = keep the list always at the bottom after every message; "change" = only when chores change.
 - list = show the list. help = how to use the bot. Anything else (chat, a question, not about chores) = unknown.
 Today, the time now, the sender, the people and the open chores are given in the input.`;
@@ -341,6 +368,26 @@ async function handleText(hid: string, text: string, from: any): Promise<string 
       if (!Object.keys(up).length) return null;
       await sb.from("chores").update(up).eq("id", c.id);
       return `✏️ ${by} changed: ${up.title ?? c.title}`;
+    }
+    case "remind": {
+      const [c] = pick(p.nums);
+      if (!c) return null;
+      const r = p.reminders ?? {};
+      if (r.clear) {
+        await sb.from("chores_reminders").delete().eq("chore_id", c.id);
+        return `🔕 ${by} removed the reminders: ${c.title}`;
+      }
+      const times: string[] = [...new Set((Array.isArray(r.times) ? r.times : []).filter(isHM).map((t: string) => t.padStart(5, "0")))] as string[];
+      if (!times.length) return null;
+      const days = Array.isArray(r.days) ? [...new Set(r.days.map(Number).filter((d: number) => Number.isInteger(d) && d >= 0 && d <= 6))] : [];
+      const now = ilHM();
+      await sb.from("chores_reminders").delete().eq("chore_id", c.id);
+      await sb.from("chores_reminders").insert(times.map((at) => ({
+        household_id: hid, chore_id: c.id, at, days: days.length ? days : null,
+        // A time that already passed today is skipped for today.
+        last_sent: at <= now ? today : null,
+      })));
+      return `🔔 ${by} set reminders: ${c.title} · ${times.join(", ")}${days.length ? " · " + days.map((d: any) => DAY_SHORT[d]).join("/") : " · every day"}`;
     }
     case "settings": {
       const up: any = {};
@@ -484,6 +531,10 @@ async function tick(hid: string) {
   const now = ilHM();
   const done: string[] = [];
 
+  // Everything that needs a ping in this tick goes into ONE new list message.
+  const headers: string[] = [];
+  let loud = false;
+
   // Morning list, once a day, at nag_time (or up to 2 hours later if a tick was missed).
   const nag = st.nag_time ? String(st.nag_time).slice(0, 5) : null;
   if (nag && st.last_nag !== today && now >= nag && now < addHM(nag, 120)) {
@@ -493,8 +544,8 @@ async function tick(hid: string) {
     for (const c of list) count.set(c.assignee ?? null, (count.get(c.assignee ?? null) ?? 0) + 1);
     const who: string[] = [];
     for (const [name, n] of count) who.push(`${await tagFor(hid, name)}: ${n}`);
-    const header = list.length ? `☀️ <b>Good morning!</b> Today: ${who.join(" · ")}` : "☀️ <b>Good morning!</b> Nothing due today 🎉";
-    await repost(hid, { header, loud: list.length > 0 });
+    headers.push(list.length ? `☀️ <b>Good morning!</b> Today: ${who.join(" · ")}` : "☀️ <b>Good morning!</b> Nothing due today 🎉");
+    if (list.length) loud = true;
     done.push("morning");
   }
 
@@ -503,13 +554,36 @@ async function tick(hid: string) {
     .eq("due_on", today).not("due_time", "is", null).is("pinged_at", null);
   const now5 = now.padStart(5, "0");
   const ping = (due ?? []).filter((c: any) => String(c.due_time).slice(0, 5) <= now5);
+  const pinged = new Set<number>();
   if (ping.length) {
     await sb.from("chores").update({ pinged_at: new Date().toISOString() }).in("id", ping.map((c: any) => c.id));
-    const lines: string[] = [];
-    for (const c of ping) lines.push(`⏰ <b>Now:</b> ${esc(c.title)} (${await tagFor(hid, c.assignee)})`);
-    await repost(hid, { header: lines.join("\n"), loud: true });
+    for (const c of ping) { pinged.add(c.id); headers.push(`⏰ <b>Now:</b> ${esc(c.title)} (${await tagFor(hid, c.assignee)})`); }
+    loud = true;
     done.push(`ping ${ping.length}`);
   }
+
+  // Reminders set on chores (several times a day, every day or chosen weekdays), until the chore is done.
+  const dow = new Date(today + "T12:00:00Z").getUTCDay();
+  const { data: rems } = await sb.from("chores_reminders").select("*,chores!inner(id,title,assignee,status)")
+    .eq("household_id", hid).eq("chores.status", "open");
+  const rdue = (rems ?? []).filter((r: any) => {
+    const at = String(r.at).slice(0, 5);
+    return r.last_sent !== today && (!r.days || r.days.includes(dow)) && at <= now5 && now5 < addHM(at, 120);
+  });
+  if (rdue.length) {
+    await sb.from("chores_reminders").update({ last_sent: today }).in("id", rdue.map((r: any) => r.id));
+    const seen = new Set<number>();
+    for (const r of rdue) {
+      const c = r.chores;
+      if (seen.has(c.id) || pinged.has(c.id)) continue;
+      seen.add(c.id);
+      headers.push(`🔔 <b>Reminder:</b> ${esc(c.title)} (${await tagFor(hid, c.assignee)})`);
+    }
+    if (seen.size) loud = true;
+    done.push(`reminders ${rdue.length}`);
+  }
+
+  if (headers.length) await repost(hid, { header: headers.join("\n"), loud });
 
   // Telegram lets a bot delete its messages only for 48 hours. Send a fresh list before that.
   if (!done.length && st.board_msg_id && st.board_at && Date.now() - new Date(st.board_at).getTime() > 40 * 3600_000) {

@@ -114,7 +114,7 @@ async function addJunk(hid: string, ...ids: (number | undefined)[]) {
 
 async function openChores(hid: string) {
   const { data } = await sb.from("chores").select("*").eq("household_id", hid).eq("status", "open")
-    .order("due_on", { ascending: true, nullsFirst: false }).order("due_time", { ascending: true, nullsFirst: false }).order("id");
+    .order("id");
   const list: any[] = data ?? [];
   if (list.length) {
     const { data: rem } = await sb.from("chores_reminders").select("*").eq("household_id", hid).in("chore_id", list.map((c) => c.id));
@@ -139,7 +139,9 @@ function remindText(c: any): string {
 function chorLine(n: number, c: any, today: string): string {
   const bits: string[] = [];
   if (c.assignee) bits.push(`👤 ${esc(c.assignee)}`);
-  if (c.due_on && c.due_on !== today) bits.push(niceDate(c.due_on));
+  if (c.due_on && c.due_on < today) bits.push(`⚠️ late (${niceDate(c.due_on)})`);
+  else if (c.due_on === today) bits.push("📅 today");
+  else if (c.due_on) bits.push(`📅 ${niceDate(c.due_on)}`);
   if (c.due_time) bits.push(`⏰ ${String(c.due_time).slice(0, 5)}`);
   const r = repeatText(c);
   if (r) bits.push(r);
@@ -152,25 +154,13 @@ async function boardContent(hid: string, header?: string) {
   const st = await settings(hid);
   const list = await openChores(hid);
   const today = ilToday();
-  const week = addDays(today, 7);
-  const groups: [string, (c: any) => boolean][] = [
-    ["⚠️ <b>Late</b>", (c) => !!c.due_on && c.due_on < today],
-    ["📅 <b>Today</b>", (c) => c.due_on === today],
-    ["🗓 <b>This week</b>", (c) => !!c.due_on && c.due_on > today && c.due_on <= week],
-    ["🔜 <b>Later</b>", (c) => !!c.due_on && c.due_on > week],
-    ["📌 <b>Any time</b>", (c) => !c.due_on],
-  ];
   const parts: string[] = [];
   if (header) parts.push(header, "");
-  parts.push(`🧹 <b>Chores</b> (${list.length})`);
+  parts.push(`🧹 <b>Chores</b> (${list.length})`, "");
+  // One list, in the order the chores were added (new ones go to the end).
   const ordered: any[] = [];
-  for (const [title, test] of groups) {
-    const rows = list.filter(test);
-    if (!rows.length) continue;
-    parts.push("", title);
-    for (const c of rows) { ordered.push(c); parts.push(chorLine(ordered.length, c, today)); }
-  }
-  if (!list.length) parts.push("", "Nothing to do 🎉");
+  for (const c of list) { ordered.push(c); parts.push(chorLine(ordered.length, c, today)); }
+  if (!list.length) parts.push("Nothing to do 🎉");
   if (st.last_action) parts.push("", esc(st.last_action));
   parts.push("", "<i>➕ to add · ✅ when done · or reply to this message</i>");
 

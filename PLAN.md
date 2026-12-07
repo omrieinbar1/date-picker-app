@@ -242,3 +242,6 @@ Example: `בוט, שים תזכורות ל2 כל יום בשעות 18 ו-19` = c
 
 **Files**: `supabase/migrations/chores_002_reminders.sql`, `supabase/functions/chores-bot/index.ts`.
 **Deploy**: run the SQL (Omri pastes it), then redeploy `chores-bot`.
+
+- 2026-12-07: the list is one list in the order chores were added (new ones at the end). No more groups by
+  due date. A chore shows `📅 today`, `📅 Fri 11/12` or `⚠️ late (...)` on its line.

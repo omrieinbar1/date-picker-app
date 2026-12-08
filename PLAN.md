@@ -273,3 +273,6 @@ and a way to correct it.
 - 2026-12-07: on the list, the due hour (⏰) shows only on the due day, and is hidden when a reminder (🔔) has the same hour.
 
 - 2026-12-07: the translation question is shorter: `❓ “original” → English` / `Translation OK? Tap 👍.` / `Wrong? Reply to this message with the right words.`
+
+### Chores bot: due hour on future days (2026-12-08)
+Problem: "remind me tomorrow morning" was saved as due hour 08:00 on a future chore, but the hour was hidden (not due today), so Omri saw no reminder. Fix: on a future day the hour shows next to the date ("📅 Wed 09/12 08:00"). Still hidden when a 🔔 has the same hour. Due-today ⏰ rule unchanged.

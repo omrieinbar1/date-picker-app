@@ -142,10 +142,12 @@ function chorLine(n: number, c: any, today: string): string {
   if (c.assignee) bits.push(`👤 ${esc(c.assignee)}`);
   if (c.due_on && c.due_on < today) bits.push(`⚠️ late (${niceDate(c.due_on)})`);
   else if (c.due_on === today) bits.push("📅 today");
-  else if (c.due_on) bits.push(`📅 ${niceDate(c.due_on)}`);
-  // The due hour only shows on the due day, and not when a reminder has the same hour.
   const rHours = new Set((c.reminders ?? []).map((r: any) => String(r.at).slice(0, 5)));
-  if (c.due_time && c.due_on === today && !rHours.has(String(c.due_time).slice(0, 5))) bits.push(`⏰ ${String(c.due_time).slice(0, 5)}`);
+  const dueHm = c.due_time ? String(c.due_time).slice(0, 5) : "";
+  const hideHour = !dueHm || rHours.has(dueHm);
+  // Future day: hour sits next to the date. Due day: separate ⏰. Hidden when a 🔔 has the same hour.
+  if (c.due_on && c.due_on > today) bits.push(`📅 ${niceDate(c.due_on)}${hideHour ? "" : " " + dueHm}`);
+  if (c.due_time && c.due_on === today && !hideHour) bits.push(`⏰ ${dueHm}`);
   const r = repeatText(c);
   if (r) bits.push(r);
   const rm = remindText(c);

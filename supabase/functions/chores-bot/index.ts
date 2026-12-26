@@ -7,6 +7,7 @@
 //  - action "setup" (internal key): finds the group, sets the webhook and the command menu.
 // Secrets: CHORES_BOT_TOKEN, ANTHROPIC_API_KEY (shared). The webhook secret is the key in chores_private.
 import { addDays, CORS, household, ilToday, json, niceDate, sb, TZ } from "../_shared/common.ts";
+import { addItems, buyWords, showList } from "./groceries.ts";
 
 const TG = `https://api.telegram.org/bot${(Deno.env.get("CHORES_BOT_TOKEN") ?? "").trim()}`;
 const AI_KEY = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
@@ -31,6 +32,13 @@ Examples:
 
 Tap ✅ on the list when a chore is done.
 Every morning I post the list and tag who has chores today.
+
+🛒 <b>Shopping</b> (goes to the groceries app)
+• בוט לקנות חלב, 2 קילו עגבניות
+• бот купить молоко и яйца
+• bot buy milk, eggs
+• /buy – what is on the shopping list
+
 /list – show the list   /help – this message`;
 
 // ---------- small helpers ----------
@@ -443,6 +451,15 @@ function forBot(msg: any, bot: { id: number; username: string }, junk: number[])
   return null;
 }
 
+// Shopping: answer their message. Both are deleted with the next chores list, like all our messages.
+async function shopping(hid: string, msg: any, items: string) {
+  let text: string;
+  try { text = items ? await addItems(hid, items) : await showList(hid); }
+  catch (e) { console.error(e); text = "⚠️ The shopping list did not answer. Try again."; }
+  const r = await tg("sendMessage", { chat_id: msg.chat.id, reply_parameters: { message_id: msg.message_id, allow_sending_without_reply: true }, text });
+  await addJunk(hid, r.result?.message_id, msg.message_id);
+}
+
 async function onUpdate(hid: string, up: any) {
   const st = await settings(hid);
   const msg = up.message;
@@ -517,6 +534,7 @@ async function onUpdate(hid: string, up: any) {
       await addJunk(hid, h.result?.message_id, msg.message_id);
       return;
     }
+    if (cmd === "/buy") { await shopping(hid, msg, text.replace(/^\S+\s*/, "").trim()); return; }
     if (cmd === "/list") { await addJunk(hid, msg.message_id); await repost(hid); return; }
   }
 
@@ -548,6 +566,9 @@ async function onUpdate(hid: string, up: any) {
     return;
   }
   if (!ask) { await addJunk(hid, msg.message_id); await repost(hid); return; }
+
+  const buy = buyWords(ask);
+  if (buy !== null) { await shopping(hid, msg, buy); return; }
 
   const line = await handleText(hid, ask, msg.from);
   if (line === "help") {
@@ -669,6 +690,7 @@ async function setup(hid: string) {
   });
   await tg("setMyCommands", { commands: [
     { command: "list", description: "Show the chores list" },
+    { command: "buy", description: "Shopping list, or /buy milk, eggs" },
     { command: "help", description: "How the chores bot works" },
   ] });
   const admin = chat ? await tg("getChatMember", { chat_id: chat, user_id: bot.id }) : null;

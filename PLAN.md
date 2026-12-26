@@ -285,3 +285,14 @@ and a way to correct it.
 - Guidance is also used by the weekly scan and the place finder.
 - Database (migration `005_date_chat.sql`): `date_settings.prefs`, new table `date_chat` (RLS: household members), `date_ideas.source` may be `chat`.
 - Cost guard: at most 60 planner answers a day. Estimate: about 0.1 to 0.2 ₪ a message, up to about 0.5 ₪ when it searches the web.
+
+## Chores bot: shopping words (2026-12-26)
+**Why:** Omri wants to add groceries from the home Telegram group in Hebrew, English and Russian.
+**What:**
+- `בוט לקנות חלב, 2 קילו עגבניות`, `бот купить молоко и яйца`, `bot buy milk, eggs`, or `/buy milk`. Items go to the groceries app list (`groc_items`).
+- Several items: comma, new line, "and", "и", or a Hebrew ו glued to a known item.
+- The bot answers what was added and what is already on the list. `/buy` or `בוט מה לקנות` shows the list.
+- New file `chores-bot/groceries.ts`. `chores-bot/match.js` is a copy from the groceries-app repo. No AI call, so no cost.
+- The full item list is read from the groceries site (`catalog.json`). If the site does not answer, only items we already used are recognised, others are added as new.
+- Change: "bot buy a gift" used to become a chore. Now a message that starts with a buy word goes to the shopping list.
+- Deploy only after the groceries site is live. Files: `chores-bot/index.ts`, `chores-bot/groceries.ts`, `chores-bot/match.js`, `_shared/common.ts`. Then call `setup` once for the `/buy` menu line.

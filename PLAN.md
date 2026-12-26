@@ -296,3 +296,4 @@ and a way to correct it.
 - The full item list is read from the groceries site (`catalog.json`). If the site does not answer, only items we already used are recognised, others are added as new.
 - Change: "bot buy a gift" used to become a chore. Now a message that starts with a buy word goes to the shopping list.
 - Deploy only after the groceries site is live. Files: `chores-bot/index.ts`, `chores-bot/groceries.ts`, `chores-bot/match.js`, `_shared/common.ts`. Then call `setup` once for the `/buy` menu line.
+- Kinds (2026-12-26): "חלב סויה" or "soy milk" goes to the one Milk entry with "Soy". Two kinds in one message stay together: Milk (Soy, 2, 3%).

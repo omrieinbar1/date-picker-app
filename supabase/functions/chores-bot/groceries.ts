@@ -1,7 +1,7 @@
 // Shopping words for the chores bot: "בוט לקנות חלב, ביצים", "bot buy milk", "бот купить молоко", "/buy milk".
 // Items go to the groceries app list (table groc_items). No AI is needed here, so it costs nothing.
 import { sb } from "../_shared/common.ts";
-import { exact, guess, norm, splitAmount, withMod } from "./match.js";
+import { addMods, exact, guess, norm, splitAmount } from "./match.js";
 
 // The full item list lives in one place: the groceries site. Kept in memory while the function is warm.
 const CATALOG_URL = "https://groceries-app.oomri-ein-bar.workers.dev/catalog.json";
@@ -73,21 +73,23 @@ export async function showList(hid: string): Promise<string> {
 
 export async function addItems(hid: string, text: string): Promise<string> {
   const [mine, cat] = [await rows(hid), await catalog()];
-  const added: string[] = [], had: string[] = [], bad: string[] = [];
+  const added = new Set<any>(), had = new Set<any>(), bad: string[] = [];
   for (const part of splitItems(text, [...mine, ...cat])) {
     const { name: raw, amount } = splitAmount(part), clean = raw.slice(0, 80).trim();
     if (!norm(clean)) continue;
-    const row = exact(mine, clean), now = new Date().toISOString();
+    const hit = exact(mine, clean), now = new Date().toISOString();
     // The catalog knows the word, but we may already have that item under its English name.
-    const c = row ? null : exact(cat, clean), x = row ?? (c && mine.find((m) => norm(m.name) === norm(c.name)));
+    // It also knows the kinds: "soy milk" is Milk with Soy.
+    const found = hit ?? exact(cat, clean), opt = found?.opt ?? null;
+    const c = hit ? null : found?.x, x = hit?.x ?? (c && mine.find((m) => norm(m.name) === norm(c.name)));
     if (x) {
-      const old = x.mods ?? [], mods = withMod(old, amount);
-      if (x.on_list && mods === old) { had.push(label(x)); continue; }
+      const old = x.mods ?? [], mods = addMods(x, { opt, amount }, c?.quick ?? x.quick);
+      if (x.on_list && mods.join() === old.join()) { had.add(x); continue; }
       const up = x.on_list ? { mods } : { mods, on_list: true, hidden: false, added_at: now, added_by: null };
       const { error } = await sb.from("groc_items").update(up).eq("id", x.id);
       if (error) { console.error(error); bad.push(x.name); continue; }
-      (x.on_list ? had : added).push(label({ ...x, mods }));
       Object.assign(x, up);
+      added.add(x);
       continue;
     }
     const g = c ?? guess(cat, clean);
@@ -95,16 +97,18 @@ export async function addItems(hid: string, text: string): Promise<string> {
       household_id: hid, name: c ? c.name : clean[0].toUpperCase() + clean.slice(1),
       name_he: c?.he ?? null, name_ru: c?.ru ?? null, aliases: c?.alt ?? [], icon: c ? null : g?.icon ?? null,
       aisle: g?.aisle ?? "Other", stores: g?.stores ?? [], uses: g?.uses ?? [], quick: g?.quick ?? [], custom: !c,
-      on_list: true, mods: amount ? [amount] : [], added_at: now, added_by: null,
+      on_list: true, mods: [opt, amount].filter(Boolean), added_at: now, added_by: null,
     };
     const { data, error } = await sb.from("groc_items").insert(fresh).select().single();
     if (error) { console.error(error); bad.push(clean); continue; }
     mine.push(data);
-    added.push(label(data));
+    added.add(data);
   }
+  // Written at the end, so each item shows once with everything that is on it.
+  const names = (l: Set<any>, not?: Set<any>) => [...l].filter((x) => !not?.has(x)).map(label).join(", ");
   const say = [
-    added.length ? `🛒 Added: ${added.join(", ")}` : "",
-    had.length ? `✔️ Already on the list: ${[...new Set(had)].join(", ")}` : "",
+    added.size ? `🛒 Added: ${names(added)}` : "",
+    names(had, added) ? `✔️ Already on the list: ${names(had, added)}` : "",
     bad.length ? `⚠️ Not saved, try again: ${bad.join(", ")}` : "",
   ].filter(Boolean);
   return say.join("\n") || "🤔 What to buy? Example: בוט לקנות חלב, ביצים";
